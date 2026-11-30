@@ -1,0 +1,10 @@
+# Standing scalar wave on a periodic box, used to test the parallel driver.
+physics    = wave
+n          = 32 32 32
+lower      = 0 0 0
+upper      = 1 1 1
+wave_modes = 1 1 1
+cfl        = 0.25
+t_end      = 1.0
+diag_every = 20
+out_dir    = runs/wave

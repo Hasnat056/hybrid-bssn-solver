@@ -1,0 +1,46 @@
+#include "rk4.h"
+
+#include "par.h"
+
+// u = u0 + c * k and acc += w * k, over the whole array. Ghost entries of k
+// are always zero (rhs only writes owned points), so ghosts of u just get
+// u0's ghosts back; they are refilled by the halo exchange before use.
+static void axpy_stage(double* __restrict u, const double* __restrict u0, const double* __restrict k,
+                       double* __restrict acc, double c, double w, size_t n) {
+#pragma omp parallel for schedule(static)
+  for (size_t q = 0; q < n; ++q) {
+    acc[q] += w * k[q];
+    u[q] = u0[q] + c * k[q];
+  }
+}
+
+void RK4::step(Fields& u, double dt, const std::function<void(Fields&, Fields&)>& eval,
+               const std::function<void(Fields&)>& after, double& update_time) {
+  const size_t n = u.data.size();
+  double t0 = par::wtime();
+  u0_.data = u.data;
+#pragma omp parallel for schedule(static)
+  for (size_t q = 0; q < n; ++q) acc_.data[q] = 0.0;
+  update_time += par::wtime() - t0;
+
+  const double c[3] = {0.5 * dt, 0.5 * dt, dt};  // where stages 2, 3, 4 are evaluated
+  const double w[4] = {1.0, 2.0, 2.0, 1.0};      // weights of k1..k4
+
+  for (int s = 0; s < 4; ++s) {
+    eval(u, k_);
+    t0 = par::wtime();
+    if (s < 3) {
+      axpy_stage(u.ptr(), u0_.ptr(), k_.ptr(), acc_.ptr(), c[s], w[s], n);
+    } else {
+      double* uu = u.ptr();
+      const double* a = acc_.ptr();
+      const double* k = k_.ptr();
+      const double* u0 = u0_.ptr();
+      const double h = dt / 6.0;
+#pragma omp parallel for schedule(static)
+      for (size_t q = 0; q < n; ++q) uu[q] = u0[q] + h * (a[q] + k[q]);
+    }
+    after(u);
+    update_time += par::wtime() - t0;
+  }
+}
