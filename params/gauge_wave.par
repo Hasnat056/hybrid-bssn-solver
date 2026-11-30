@@ -1,0 +1,17 @@
+# Apples with Apples gauge wave: flat space in wavy coordinates.
+# The fields only change along x; y and z are a thin periodic slab.
+# dx = 1/50; y and z use 4 points with the same spacing.
+physics    = bssn
+bssn_test  = gauge_wave
+gw_amp     = 0.01
+gw_d       = 1.0
+lapse      = harmonic
+shift      = none
+ko_sigma   = 0.0
+n          = 50 4 4
+lower      = -0.5 0 0
+upper      = 0.5 0.08 0.08
+cfl        = 0.25
+t_end      = 1.0
+diag_every = 50
+out_dir    = runs/gauge_wave

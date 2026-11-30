@@ -1,0 +1,18 @@
+# Gauge wave travelling along the diagonal (1,1,1): every direction and every
+# mixed derivative is used. Box length sqrt(3) * d in each direction keeps it periodic.
+physics    = bssn
+bssn_test  = gauge_wave
+gw_amp     = 0.01
+gw_d       = 1.0
+gw_dir     = 1 1 1
+lapse      = harmonic
+shift      = none
+ko_sigma   = 0.0
+n          = 24 24 24
+lower      = 0 0 0
+upper      = 1.7320508075688772 1.7320508075688772 1.7320508075688772
+cfl        = 0.25
+t_end      = 1.0
+diag_every = 1000000
+write_fields = 0
+out_dir    = runs/gauge_wave_diag

@@ -31,6 +31,8 @@ int main(int argc, char** argv) {
   auto lo = prm.list("lower", {0, 0, 0});
   auto hi = prm.list("upper", {1, 1, 1});
   auto fdims = prm.list("dims", {0, 0, 0});
+  if (nlist.size() != 3 || lo.size() != 3 || hi.size() != 3 || fdims.size() != 3)
+    par::abort("n, lower, upper and dims need 3 values each (quote them on the command line: n=\"32 32 32\")");
   int gn[3], forced[3];
   double lo3[3], hi3[3];
   bool periodic[3] = {true, true, true};  // tier 1 tests are all periodic
@@ -124,7 +126,7 @@ int main(int argc, char** argv) {
   if (out_every > 0) do_output(0, t);
   par::barrier();
   const double t_loop0 = par::wtime();
-  const double comm_before = halo.comm_time;
+  const double comm_before = halo.comm_time, wait_before = halo.wait_time, copy_before = halo.copy_time;
   int step = 0;
   for (step = 1; step <= nsteps && ok; ++step) {
     rk4.step(u, dt, eval, after, t_update);
@@ -141,22 +143,25 @@ int main(int argc, char** argv) {
 
   // Per-rank timings, gathered on rank 0.
   std::vector<double> mine = {static_cast<double>(par::rank()), t_loop, t_rhs, halo.comm_time - comm_before,
+                              halo.wait_time - wait_before, halo.copy_time - copy_before,
                               t_update, t_diag, t_io, static_cast<double>(halo.bytes_sent),
                               static_cast<double>(b.owned_points())};
   auto all = par::gather(mine);
   if (par::rank() == 0) {
     FILE* tf = std::fopen((out_dir + "/timings.csv").c_str(), "w");
-    std::fprintf(tf, "rank,ranks,threads,steps,loop_s,rhs_s,halo_s,update_s,diag_s,io_s,bytes_sent,owned_points\n");
+    std::fprintf(tf, "rank,ranks,threads,steps,loop_s,rhs_s,halo_s,halo_wait_s,halo_copy_s,update_s,diag_s,io_s,bytes_sent,owned_points\n");
     const size_t w = mine.size();
     for (int r = 0; r < par::size(); ++r) {
       const double* m = &all[r * w];
-      std::fprintf(tf, "%d,%d,%d,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.0f,%.0f\n", (int)m[0], par::size(),
-                   par::num_threads(), step, m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8]);
+      std::fprintf(tf, "%d,%d,%d,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f,%.0f,%.0f\n", (int)m[0], par::size(),
+                   par::num_threads(), step, m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10]);
     }
     std::fclose(tf);
     char buf[256];
-    std::snprintf(buf, sizeof buf, "time loop %.3f s (rhs %.3f, halo %.3f, update %.3f, diag %.3f on rank 0), total %.3f s",
-                  t_loop, t_rhs, halo.comm_time - comm_before, t_update, t_diag, par::wtime() - t_start);
+    std::snprintf(buf, sizeof buf,
+                  "time loop %.3f s (rhs %.3f, halo %.3f [wait %.3f, copy %.3f], update %.3f, diag %.3f on rank 0), total %.3f s",
+                  t_loop, t_rhs, halo.comm_time - comm_before, halo.wait_time - wait_before,
+                  halo.copy_time - copy_before, t_update, t_diag, par::wtime() - t_start);
     log(buf);
     std::fclose(logf);
   }
