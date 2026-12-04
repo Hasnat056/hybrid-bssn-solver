@@ -1,4 +1,4 @@
-#include "par.h"
+#include "core/par.h"
 
 #include <chrono>
 #include <cstdio>

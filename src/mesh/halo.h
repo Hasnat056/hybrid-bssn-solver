@@ -8,8 +8,8 @@
 #pragma once
 #include <vector>
 
-#include "decomp.h"
-#include "grid.h"
+#include "mesh/decomp.h"
+#include "mesh/grid.h"
 
 class Halo {
  public:

@@ -4,8 +4,8 @@
 //   phi = sin(kx x) sin(ky y) sin(kz z) cos(w t),  w = |k|.
 #include <cmath>
 
-#include "fd.h"
-#include "physics.h"
+#include "physics/fd.h"
+#include "physics/physics.h"
 
 namespace {
 

@@ -5,7 +5,7 @@
 #include <string>
 #include <vector>
 
-#include "physics.h"
+#include "physics/physics.h"
 
 class Diagnostics {
  public:

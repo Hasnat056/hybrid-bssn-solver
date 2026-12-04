@@ -1,6 +1,6 @@
 // Splitting the global grid into one block per MPI rank (domain decomposition).
 #pragma once
-#include "grid.h"
+#include "mesh/grid.h"
 
 #ifndef NO_MPI
 #include <mpi.h>

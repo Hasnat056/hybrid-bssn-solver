@@ -9,10 +9,10 @@
 #include <cstdint>
 #include <string>
 
-#include "fd.h"
-#include "generated/bssn_kernels.h"
-#include "par.h"
-#include "physics.h"
+#include "physics/fd.h"
+#include "physics/bssn/generated/bssn_kernels.h"
+#include "core/par.h"
+#include "physics/physics.h"
 
 namespace {
 

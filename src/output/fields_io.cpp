@@ -1,9 +1,9 @@
-#include "io.h"
+#include "output/fields_io.h"
 
 #include <cstdio>
 #include <filesystem>
 
-#include "par.h"
+#include "core/par.h"
 
 void make_dir(const std::string& dir) {
   std::error_code ec;

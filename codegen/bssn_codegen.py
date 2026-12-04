@@ -13,7 +13,7 @@ derivatives with the stencils in src/fd.h and passes them in:
 Conformal factor: chi = exp(-4 phi) = (det gamma)^(-1/3), so that the
 black hole tiers (where phi goes to infinity) work without a rewrite.
 
-Run:  python codegen/bssn_codegen.py      (writes src/generated/bssn_kernels.h)
+Run:  python codegen/bssn_codegen.py      (writes src/physics/bssn/generated/bssn_kernels.h)
 """
 import os
 import time
@@ -21,7 +21,7 @@ import time
 import sympy as sp
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "src", "generated", "bssn_kernels.h")
+OUT = os.path.join(HERE, "..", "src", "physics", "bssn", "generated", "bssn_kernels.h")
 
 # ---------------------------------------------------------------------------
 # Variables, in storage order (24 per grid point).
@@ -272,7 +272,7 @@ def emit_body(outputs, out_names, indent="  "):
                 order.append(s)
                 continue
             stack.append((s, True))
-            for t in deps[s]:
+            for t in sorted(deps[s], key=str, reverse=True):  # sorted: same output every run
                 if t not in done:
                     stack.append((t, False))
     lines = []

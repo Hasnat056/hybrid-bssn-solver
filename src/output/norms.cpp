@@ -1,8 +1,8 @@
-#include "diagnostics.h"
+#include "output/norms.h"
 
 #include <cmath>
 
-#include "par.h"
+#include "core/par.h"
 
 Diagnostics::Diagnostics(const std::string& out_dir, long long global_points) : npts_(global_points) {
   if (par::rank() == 0) {

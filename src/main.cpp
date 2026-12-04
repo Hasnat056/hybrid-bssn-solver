@@ -8,14 +8,14 @@
 #include <cstdio>
 #include <string>
 
-#include "decomp.h"
-#include "diagnostics.h"
-#include "halo.h"
-#include "io.h"
-#include "par.h"
-#include "params.h"
-#include "physics.h"
-#include "rk4.h"
+#include "mesh/decomp.h"
+#include "output/norms.h"
+#include "mesh/halo.h"
+#include "output/fields_io.h"
+#include "core/par.h"
+#include "core/params.h"
+#include "physics/physics.h"
+#include "time/rk4.h"
 
 int main(int argc, char** argv) {
   par::init(&argc, &argv);

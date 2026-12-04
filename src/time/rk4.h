@@ -2,7 +2,7 @@
 #pragma once
 #include <functional>
 
-#include "grid.h"
+#include "mesh/grid.h"
 
 class RK4 {
  public:

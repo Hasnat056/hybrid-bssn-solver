@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-#include "grid.h"
+#include "mesh/grid.h"
 
 void write_fields(const std::string& dir, int step, double t, const Block& b, const Fields& u,
                   const std::vector<std::string>& names);

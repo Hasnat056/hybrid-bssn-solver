@@ -1,6 +1,6 @@
-#include "rk4.h"
+#include "time/rk4.h"
 
-#include "par.h"
+#include "core/par.h"
 
 // u = u0 + c * k and acc += w * k, over the whole array. Ghost entries of k
 // are always zero (rhs only writes owned points), so ghosts of u just get

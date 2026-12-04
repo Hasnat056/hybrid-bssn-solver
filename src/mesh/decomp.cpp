@@ -1,9 +1,9 @@
-#include "decomp.h"
+#include "mesh/decomp.h"
 
 #include <limits>
 #include <string>
 
-#include "par.h"
+#include "core/par.h"
 
 // Chooses px * py * pz = P that keeps at least NG owned points per rank in
 // every direction and makes the total ghost surface as small as possible.

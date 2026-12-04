@@ -7,8 +7,8 @@
 #include <string>
 #include <vector>
 
-#include "grid.h"
-#include "params.h"
+#include "mesh/grid.h"
+#include "core/params.h"
 
 // One quantity in the norms output: sum of squares and max |value| over
 // this rank's owned points (the driver combines ranks).

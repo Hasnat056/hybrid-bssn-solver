@@ -24,16 +24,22 @@ find_package(MPI REQUIRED COMPONENTS CXX)
 find_package(OpenMP REQUIRED COMPONENTS CXX)
 
 set(SOLVER_SOURCES
-  src/main.cpp src/par.cpp src/params.cpp src/decomp.cpp src/grid.cpp
-  src/halo.cpp src/rk4.cpp src/diagnostics.cpp src/io.cpp
-  src/wave.cpp src/bssn.cpp)
+  src/main.cpp
+  src/core/par.cpp src/core/params.cpp
+  src/mesh/grid.cpp src/mesh/decomp.cpp src/mesh/halo.cpp
+  src/time/rk4.cpp
+  src/output/norms.cpp src/output/fields_io.cpp
+  src/physics/wave/wave.cpp
+  src/physics/bssn/bssn.cpp)
 
 # Parallel solver: MPI between processes, OpenMP threads inside each.
 add_executable(bssn_mpi ${SOLVER_SOURCES})
+target_include_directories(bssn_mpi PRIVATE src)
 target_link_libraries(bssn_mpi PRIVATE MPI::MPI_CXX OpenMP::OpenMP_CXX)
 
 # Serial baseline T(1): the same code with no MPI and no OpenMP.
 add_executable(bssn_serial ${SOLVER_SOURCES})
+target_include_directories(bssn_serial PRIVATE src)
 target_compile_definitions(bssn_serial PRIVATE NO_MPI)
 target_compile_options(bssn_serial PRIVATE -Wno-unknown-pragmas)
 

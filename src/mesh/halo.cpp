@@ -1,8 +1,8 @@
-#include "halo.h"
+#include "mesh/halo.h"
 
 #include <algorithm>
 
-#include "par.h"
+#include "core/par.h"
 
 Halo::Halo(const Block& b, const Decomp& dc, int nvars) : b_(b), dc_(dc), nv_(nvars) {
   size_t m = 0;

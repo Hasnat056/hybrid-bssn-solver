@@ -1,4 +1,4 @@
-#include "grid.h"
+#include "mesh/grid.h"
 
 Region owned_region(const Block& b) {
   Region r;
