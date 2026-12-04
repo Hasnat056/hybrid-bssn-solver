@@ -250,6 +250,8 @@ The ghost fill in step 1 is an extra halo exchange per step, which is about 1 in
 
 For tier 2 the constraint norms skip points closer than `r_mask` to any tracked point (default 2M), because the puncture itself is a singular point where the constraints never converge. The L2 norm is then divided by the number of points actually counted, not the full grid size. `NormEntry` gets a `count` field for this.
 
+The constraints also skip the 3 outermost layers next to an outer face (added in v1.1). Their derivatives use the extrapolated ghosts, and these points are evolved by the Sommerfeld condition, not by the BSSN equations. So the constraints there are not meaningful: the extrapolation error is divided by dx^2 in the second derivatives, which made the H norm grow, not shrink, when dx was halved in the first AC9 run.
+
 ## 7. Parameters
 
 All parameters, with defaults. "New" means added in iteration 1.

@@ -147,8 +147,11 @@ class Bssn : public Physics {
 
   // Constraint norms (H, M^i, Gt^i - Gt^i from the metric), plus for the
   // gauge wave the errors against the exact solution, and for the pulse
-  // the change of the lapse, alpha - 1. Points closer than
-  // r_mask to a tracked point (puncture) are left out of the constraints.
+  // the change of the lapse, alpha - 1. Left out of the constraints:
+  // points closer than r_mask to a tracked point (puncture), and the NG
+  // outermost layers next to an outer face, whose derivatives use the
+  // extrapolated ghosts and which are evolved by Sommerfeld, not by BSSN
+  // (design.md, section 6.7).
   std::vector<NormEntry> norms(const Block& b, const Fields& f, double t, const std::vector<Point>& tracked) override {
     const Stencil s(b, sigma_);
     const bool gw = (test_ == "gauge_wave"), pulse = (test_ == "pulse");
@@ -164,19 +167,20 @@ class Bssn : public Physics {
       double u[NV], d1[3 * NV], d2[6 * N_D2], c[NC], ex[NV];
       for (int j = NG; j < NG + b.n[1]; ++j)
         for (int i = NG; i < NG + b.n[0]; ++i) {
-          if (near_any(b.x(0, i), b.x(1, j), b.x(2, k), tracked)) continue;
           const fd::idx_t p = b.idx(i, j, k);
-          values_and_d1(f, p, s, u, d1);
-          second_derivs(f, p, s, d2);
-          constraints_point(u, d1, d2, c);
-          for (int q = 0; q < NC; ++q) accumulate(e[q], c[q]);
+          if (!near_any(b.x(0, i), b.x(1, j), b.x(2, k), tracked) && !near_outer_face(b, i, j, k)) {
+            values_and_d1(f, p, s, u, d1);
+            second_derivs(f, p, s, d2);
+            constraints_point(u, d1, d2, c);
+            for (int q = 0; q < NC; ++q) accumulate(e[q], c[q]);
+          }
           if (gw) {
             gauge_wave_point(gw_, b.x(0, i), b.x(1, j), b.x(2, k), t, ex);
-            accumulate(e[NC + 0], u[i_alpha] - ex[i_alpha]);
-            accumulate(e[NC + 1], u[i_gt11] - ex[i_gt11]);
-            accumulate(e[NC + 2], u[i_trK] - ex[i_trK]);
+            accumulate(e[NC + 0], f.var(i_alpha)[p] - ex[i_alpha]);
+            accumulate(e[NC + 1], f.var(i_gt11)[p] - ex[i_gt11]);
+            accumulate(e[NC + 2], f.var(i_trK)[p] - ex[i_trK]);
           } else if (pulse) {
-            accumulate(e[NC], u[i_alpha] - 1.0);
+            accumulate(e[NC], f.var(i_alpha)[p] - 1.0);
           }
         }
     }
@@ -207,6 +211,14 @@ class Bssn : public Physics {
   }
 
  private:
+  // Stored point (i, j, k) is within NG layers of an outer face of the grid.
+  static bool near_outer_face(const Block& b, int i, int j, int k) {
+    const int ijk[3] = {i, j, k};
+    for (int d = 0; d < 3; ++d)
+      if ((b.outer[d][0] && ijk[d] < 2 * NG) || (b.outer[d][1] && ijk[d] >= b.n[d])) return true;
+    return false;
+  }
+
   bool near_any(double x, double y, double z, const std::vector<Point>& pts) const {
     for (const auto& c : pts) {
       const double dx = x - c[0], dy = y - c[1], dz = z - c[2];
