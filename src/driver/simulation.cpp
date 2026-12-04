@@ -49,11 +49,12 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   tracker_ = std::make_unique<Tracker>(*phys_);
   norms_ = std::make_unique<NormsFile>(out_dir_, tracker_->column_names());
 
-  // Time step from the CFL rule; adjusted so the run ends exactly at t_end.
+  // Time step from the CFL rule. Run length: `steps` if given (handy for
+  // timing runs), otherwise t_end, with dt adjusted to end exactly there.
   const double dxmin = std::fmin(b_.dx[0], std::fmin(b_.dx[1], b_.dx[2]));
   dt_ = prm_.num("cfl", 0.25) * dxmin;
   nsteps_ = prm_.integer("steps", 0);
-  if (prm_.has("t_end")) {
+  if (!prm_.has("steps") && prm_.has("t_end")) {
     const double t_end = prm_.num("t_end", 1.0);
     nsteps_ = static_cast<int>(std::ceil(t_end / dt_ - 1e-9));
     dt_ = t_end / nsteps_;

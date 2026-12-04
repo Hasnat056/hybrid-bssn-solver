@@ -17,6 +17,7 @@
 #include <string>
 
 #include "core/par.h"
+#include "mesh/interp.h"
 #include "physics/bssn/algebraic.h"
 #include "physics/bssn/generated/bssn_kernels.h"
 #include "physics/bssn/initial_data/flat_noise.h"
@@ -25,7 +26,6 @@
 #include "physics/bssn/initial_data/puncture.h"
 #include "physics/bssn/point_derivs.h"
 #include "physics/bssn/sommerfeld.h"
-#include "mesh/interp.h"
 #include "physics/physics.h"
 
 namespace {

@@ -5,11 +5,14 @@ The run must save fields during the time loop (out_every > 0).
 Two kinds of picture:
   line   one variable along x (middle of y and z). For the gauge wave the
          exact answer is drawn as well, so you can see the solver follows it.
-  slice  colour map of one variable on the middle z plane.
+  slice  colour map of one variable on the middle plane across --slice-axis
+         (z by default, so the x-y plane).
+The output type follows the file name: .mp4 (needs ffmpeg) or .gif.
 
 Usage:
-  python scripts/animate.py RUN_DIR --mode line  --var alpha --out wave.gif
-  python scripts/animate.py RUN_DIR --mode slice --var alpha --out slice.gif
+  python scripts/animate.py RUN_DIR --mode line  --var alpha --out wave.mp4
+  python scripts/animate.py RUN_DIR --mode slice --var alpha --out slice.mp4
+  python scripts/animate.py runs/single_puncture --mode slice --var alpha --out bh.mp4
 """
 import argparse
 import glob
@@ -63,6 +66,7 @@ def main():
     ap.add_argument("--var", default="alpha")
     ap.add_argument("--out", default="simulation.gif")
     ap.add_argument("--fps", type=int, default=15)
+    ap.add_argument("--slice-axis", choices=["x", "y", "z"], default="z")
     args = ap.parse_args()
 
     steps = steps_in(args.run)
@@ -78,7 +82,7 @@ def main():
     h = load(args.run, steps[0])[0]
     gx, gy, gz = h["gn"]
     x = h["lo"][0] + np.arange(gx) * h["dx"][0]
-    y = h["lo"][1] + np.arange(gy) * h["dx"][1]
+    coords = [h["lo"][d] + np.arange(h["gn"][d]) * h["dx"][d] for d in range(3)]
     lo = min(a.min() for _, a in frames)
     hi = max(a.max() for _, a in frames)
     pad = 0.1 * (hi - lo) if hi > lo else 1e-12
@@ -107,16 +111,26 @@ def main():
             title.set_text(f"{args.var} at t = {t:.3f}")
             return sim, title
     else:
-        img = ax.imshow(frames[0][1][gz // 2], origin="lower", cmap="viridis", vmin=lo, vmax=hi,
-                        extent=[x[0], x[-1], y[0], y[-1]], interpolation="bilinear")
+        # arrays are indexed [k, j, i]; cut across the chosen axis at its middle
+        axis = "xyz".index(args.slice_axis)
+        h_ax, v_ax = [d for d in range(3) if d != axis]
+
+        def cut(a):
+            sl = [slice(None)] * 3
+            sl[2 - axis] = a.shape[2 - axis] // 2
+            return a[tuple(sl)]  # 2D, indexed [v, h]
+
+        ch, cv = coords[h_ax], coords[v_ax]
+        img = ax.imshow(cut(frames[0][1]), origin="lower", cmap="viridis", vmin=lo, vmax=hi,
+                        extent=[ch[0], ch[-1], cv[0], cv[-1]], interpolation="bilinear")
         fig.colorbar(img, ax=ax, label=args.var)
-        ax.set_xlabel("x")
-        ax.set_ylabel("y")
+        ax.set_xlabel("xyz"[h_ax])
+        ax.set_ylabel("xyz"[v_ax])
 
         def draw(i):
             t, a = frames[i]
-            img.set_data(a[gz // 2])
-            title.set_text(f"{args.var} on the middle z plane, t = {t:.3f}")
+            img.set_data(cut(a))
+            title.set_text(f"{args.var} on the middle {args.slice_axis} plane, t = {t:.3f}")
             return img, title
 
     fig.tight_layout()

@@ -263,7 +263,7 @@ All parameters, with defaults. "New" means added in iteration 1.
 | `periodic` (new) | `1 1 1` | 1 periodic, 0 outer boundary |
 | `dims` | `0 0 0` | process layout; 0 means automatic |
 | `cfl` | `0.25` | dt = cfl × smallest dx |
-| `t_end` or `steps` | (none) | run length |
+| `t_end` or `steps` | (none) | run length; `steps` wins if both are given |
 | `diag_every` | `10` | steps between norms |
 | `out_every` | `0` | steps between field files (0 means final only) |
 | `write_fields` | `1` | 0 turns off field files |
