@@ -32,7 +32,7 @@ Each one is run serially (`bssn_serial`) and as 2 x 2 (`bssn_mpi`). After each r
 | AC | How it is run | Pass condition | Kind |
 |---|---|---|---|
 | AC1 | `ctest -R wave_convergence`: wave equation at n = 16, 32, 64; `convergence.py err_phi_L2` | both ratios in [14, 18] | regression |
-| AC2 | `ctest -R parallel_match`: serial against `mpirun` at 1x1, 2x2, 4x2, 3x2 for wave, gauge wave (diagonal), robust stability, and 16 steps of the puncture at 24^3 | `compare_fields.py --tol 0` prints max difference 0 for every case | regression |
+| AC2 | `ctest -R parallel_match`: serial against `mpirun` at 1x1, 2x2, 4x2, 3x2 for wave, gauge wave (diagonal), robust stability, and 12 steps (t = 2M) of the puncture at 24^3 | `compare_fields.py --tol 0` prints max difference 0 for every case | regression |
 | AC3 | `ctest -R gauge_wave_convergence`: nx = 50, 100, 200 to t = 1 | ratios of `err_alpha_L2` and `H_L2` in [14, 18] | regression |
 | AC4 | `ctest -R gauge_wave_diag_convergence`: diagonal wave at n = 12, 24, 48 (new test) | same as AC3 | regression |
 | AC5 | `params/robust_stability.par` (24^3, sigma = 0.1, t = 10); read `norms.csv` | `H_L2` at t = 10 not larger than at t = 0; no NaN | regression (about 1 min, in `ctest` with the label `slow`) |

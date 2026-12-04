@@ -1,0 +1,245 @@
+// Unit tests (AC6, test_plan.md section 5). Plain checks, no framework:
+// every failed check prints a line, and the program exits with 1 if any
+// check failed. Built without MPI and OpenMP.
+#include <cmath>
+#include <cstdio>
+#include <random>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "mesh/boundary.h"
+#include "mesh/decomp.h"
+#include "mesh/interp.h"
+#include "physics/bssn/adm.h"
+#include "physics/bssn/generated/bssn_kernels.h"
+#include "physics/bssn/initial_data/puncture.h"
+#include "physics/fd.h"
+
+static int failures = 0;
+
+// Counts a failure; each different message is printed once.
+static void check(bool ok, const char* test, const char* what) {
+  static std::set<std::string> printed;
+  if (ok) return;
+  ++failures;
+  if (printed.insert(std::string(test) + what).second) std::printf("FAIL %s: %s\n", test, what);
+}
+
+static bool close(double a, double b, double tol) { return std::fabs(a - b) <= tol * (1.0 + std::fabs(b)); }
+
+// A single serial block of n^3 points on [lo, hi]^3, not periodic.
+static Block serial_block(int n, double lo, double hi) {
+  const int gn[3] = {n, n, n}, forced[3] = {0, 0, 0};
+  const bool periodic[3] = {false, false, false};
+  const double l[3] = {lo, lo, lo}, h[3] = {hi, hi, hi};
+  return make_block(make_decomp(gn, periodic, forced), gn, l, h);
+}
+
+// One block of a layout made by hand (no MPI needed).
+static Block block_of(const int gn[3], const int dims[3], const int coords[3], double lo, double hi) {
+  Decomp dc;
+  for (int d = 0; d < 3; ++d) {
+    dc.dims[d] = dims[d];
+    dc.coords[d] = coords[d];
+    dc.periodic[d] = false;
+    dc.nbr[d][0] = coords[d] > 0 ? 0 : -1;
+    dc.nbr[d][1] = coords[d] < dims[d] - 1 ? 0 : -1;
+  }
+  const double l[3] = {lo, lo, lo}, h[3] = {hi, hi, hi};
+  return make_block(dc, gn, l, h);
+}
+
+// Fills every stored point (ghosts too) of f with func(x, y, z).
+template <class F>
+static void fill_all(const Block& b, double* f, F func) {
+  for (int k = 0; k < b.s[2]; ++k)
+    for (int j = 0; j < b.s[1]; ++j)
+      for (int i = 0; i < b.s[0]; ++i) f[b.idx(i, j, k)] = func(b.x(0, i), b.x(1, j), b.x(2, k));
+}
+
+// ---- finite differences -------------------------------------------------
+
+static void test_fd_exact() {
+  const char* T = "fd_exact";
+  Block b = serial_block(12, -0.6, 0.5);
+  Fields u(2, b.npts);
+  // degree <= 4 in every direction
+  auto f = [](double x, double y, double z) { return x * x * x * x + x * x * y * y + y * z * z * z + 2 * x * y * z + z * z * z * z; };
+  auto fx = [](double x, double y, double z) { return 4 * x * x * x + 2 * x * y * y + 2 * y * z; };
+  auto fy = [](double x, double y, double z) { return 2 * x * x * y + z * z * z + 2 * x * z; };
+  auto fz = [](double x, double y, double z) { return 3 * y * z * z + 2 * x * y + 4 * z * z * z; };
+  auto fxx = [](double x, double y, double) { return 12 * x * x + 2 * y * y; };
+  auto fxy = [](double x, double y, double z) { return 4 * x * y + 2 * z; };
+  auto fyz = [](double x, double, double z) { return 3 * z * z + 2 * x; };
+  auto fzz = [](double, double y, double z) { return 6 * y * z + 12 * z * z; };
+  auto g = [](double x, double y, double) { return x * x * x * x * x + 3 * y * y * y * y * y; };  // degree 5
+  fill_all(b, u.var(0), f);
+  fill_all(b, u.var(1), g);
+  const fd::idx_t st[3] = {1, b.s[0], static_cast<fd::idx_t>(b.s[0]) * b.s[1]};
+  const double ih = 1 / b.dx[0];
+  for (int k = NG; k < NG + b.n[2]; ++k)
+    for (int j = NG; j < NG + b.n[1]; ++j)
+      for (int i = NG; i < NG + b.n[0]; ++i) {
+        const double x = b.x(0, i), y = b.x(1, j), z = b.x(2, k);
+        const fd::idx_t p = b.idx(i, j, k);
+        const double* F = u.var(0);
+        // centred stencils reach 2 points and the upwind ones 3: all inside the stored block
+        check(close(fd::d1(F, p, st[0], ih), fx(x, y, z), 1e-9), T, "d1 x");
+        check(close(fd::d1(F, p, st[1], ih), fy(x, y, z), 1e-9), T, "d1 y");
+        check(close(fd::d1(F, p, st[2], ih), fz(x, y, z), 1e-9), T, "d1 z");
+        check(close(fd::d2(F, p, st[0], ih * ih), fxx(x, y, z), 1e-9), T, "d2 xx");
+        check(close(fd::d2(F, p, st[2], ih * ih), fzz(x, y, z), 1e-9), T, "d2 zz");
+        check(close(fd::d11(F, p, st[0], st[1], ih, ih), fxy(x, y, z), 1e-9), T, "d11 xy");
+        check(close(fd::d11(F, p, st[1], st[2], ih, ih), fyz(x, y, z), 1e-9), T, "d11 yz");
+        check(close(fd::up(F, p, st[0], ih, +1.0), fx(x, y, z), 1e-9), T, "upwind x, beta > 0");
+        check(close(fd::up(F, p, st[2], ih, -1.0), fz(x, y, z), 1e-9), T, "upwind z, beta < 0");
+        check(std::fabs(fd::ko(u.var(1), p, st[0])) < 1e-12, T, "Kreiss-Oliger not zero on degree 5 (x)");
+        check(std::fabs(fd::ko(u.var(1), p, st[1])) < 1e-12, T, "Kreiss-Oliger not zero on degree 5 (y)");
+      }
+}
+
+static void test_fd_order() {
+  const char* T = "fd_order";
+  double err[2];
+  for (int r = 0; r < 2; ++r) {
+    const double h = 0.1 / (1 << r), x0 = 0.3;
+    std::vector<double> f(11);
+    for (int q = 0; q < 11; ++q) f[q] = std::sin(x0 + (q - 5) * h);
+    err[r] = std::fabs(fd::d1(f.data(), 5, 1, 1 / h) - std::cos(x0));
+  }
+  const double ratio = err[0] / err[1];
+  check(ratio > 14 && ratio < 18, T, "error ratio of d1 per halving not between 14 and 18");
+}
+
+// ---- grid ----------------------------------------------------------------
+
+static void test_block_sizes() {
+  const char* T = "block_sizes";
+  for (int N = 10; N <= 100; ++N)
+    for (int P = 1; P <= 7; ++P) {
+      if (N / P < NG) continue;
+      int total = 0, expect_off = 0;
+      for (int c = 0; c < P; ++c) {
+        const int gn[3] = {N, N, N}, dims[3] = {P, 1, 1}, coords[3] = {c, 0, 0};
+        Block b = block_of(gn, dims, coords, 0, 1);
+        check(b.off[0] == expect_off, T, "blocks overlap or leave a gap");
+        check(b.n[0] >= NG, T, "block smaller than the ghost width");
+        expect_off += b.n[0];
+        total += b.n[0];
+      }
+      check(total == N, T, "block sizes do not add up to N");
+    }
+}
+
+static void test_extrapolate() {
+  const char* T = "extrapolate";
+  // degree 2 in every direction: quadratic extrapolation is exact
+  auto q = [](double x, double y, double z) { return (1 + x + x * x) * (2 - y + 3 * y * y) * (1 + z * z); };
+  // a corner block of a 2 x 2 x 2 layout, and a single block
+  const int gn[3] = {16, 16, 16}, dims[3] = {2, 2, 2}, coords[3] = {1, 0, 1};
+  Block blocks[2] = {serial_block(10, -1, 1), block_of(gn, dims, coords, -1, 1)};
+  for (const Block& b : blocks) {
+    Fields u(2, b.npts);
+    for (int v = 0; v < 2; ++v) {
+      fill_all(b, u.var(v), q);  // exact everywhere, then spoil the outer ghosts
+      for (int k = 0; k < b.s[2]; ++k)
+        for (int j = 0; j < b.s[1]; ++j)
+          for (int i = 0; i < b.s[0]; ++i) {
+            const int ijk[3] = {i, j, k};
+            bool outer_ghost = false;
+            for (int d = 0; d < 3; ++d)
+              if ((b.outer[d][0] && ijk[d] < NG) || (b.outer[d][1] && ijk[d] >= NG + b.n[d])) outer_ghost = true;
+            if (outer_ghost) u.var(v)[b.idx(i, j, k)] = NAN;
+          }
+    }
+    fill_outer_ghosts(b, u.ptr(), 2);
+    double worst = 0;
+    for (int v = 0; v < 2; ++v)
+      for (int k = 0; k < b.s[2]; ++k)
+        for (int j = 0; j < b.s[1]; ++j)
+          for (int i = 0; i < b.s[0]; ++i) {
+            const double e = std::fabs(u.var(v)[b.idx(i, j, k)] - q(b.x(0, i), b.x(1, j), b.x(2, k)));
+            worst = std::isnan(e) ? INFINITY : std::fmax(worst, e);
+          }
+    check(worst < 1e-10, T, "ghost (edge or corner) not equal to the parabola");
+  }
+}
+
+static void test_interp_exact() {
+  const char* T = "interp_exact";
+  auto c = [](double x, double y, double z) { return (1 + x - 2 * x * x * x) * (y * y * y + y) * (2 + z + z * z); };
+  Block b = serial_block(12, -1, 1);
+  Fields u(1, b.npts);
+  fill_all(b, u.var(0), c);
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> pick(-1, 1);
+  for (int q = 0; q < 1000; ++q) {
+    const double x[3] = {pick(rng), pick(rng), pick(rng)};
+    check(owns_point(b, x), T, "single block does not own a point inside it");
+    check(close(interpolate(b, u.var(0), x), c(x[0], x[1], x[2]), 1e-12), T, "not exact on a cubic");
+  }
+}
+
+static void test_owns_point() {
+  const char* T = "owns_point";
+  const int gn[3] = {20, 20, 10}, dims[3] = {2, 2, 1};
+  std::vector<Block> blocks;
+  for (int cy = 0; cy < 2; ++cy)
+    for (int cx = 0; cx < 2; ++cx) {
+      const int coords[3] = {cx, cy, 0};
+      blocks.push_back(block_of(gn, dims, coords, -1, 1));
+    }
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> pick(-1, 1);
+  for (int q = 0; q < 1000; ++q) {
+    const double x[3] = {pick(rng), pick(rng), pick(rng)};
+    int owners = 0;
+    for (const Block& b : blocks) owners += owns_point(b, x) ? 1 : 0;
+    check(owners == 1, T, "point not owned by exactly one block");
+  }
+}
+
+// ---- BSSN pieces -----------------------------------------------------------
+
+static void test_adm() {
+  using namespace bssn;
+  const char* T = "adm";
+  double u[NV];
+  const double flat[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, zero[3][3] = {{0}}, beta[3] = {0, 0, 0};
+  adm_to_bssn(flat, zero, 1.0, beta, u);
+  check(u[i_chi] == 1 && u[i_gt11] == 1 && u[i_gt12] == 0 && u[i_trK] == 0 && u[i_At11] == 0, T, "flat space");
+
+  const double psi = 1.7, p4 = psi * psi * psi * psi;
+  const double g[3][3] = {{p4, 0, 0}, {0, p4, 0}, {0, 0, p4}};
+  adm_to_bssn(g, zero, 0.5, beta, u);
+  check(close(u[i_chi], 1 / p4, 1e-14), T, "conformal metric: chi != psi^-4");
+  check(close(u[i_gt11], 1, 1e-14) && close(u[i_gt33], 1, 1e-14) && u[i_gt13] == 0, T, "conformal metric: gt != delta");
+  check(u[i_alpha] == 0.5, T, "lapse not copied");
+}
+
+static void test_puncture_point() {
+  using namespace bssn;
+  const char* T = "puncture_point";
+  Punctures bh;
+  bh.mass = {1.0};
+  bh.pos = {{0.0, 0.0, 0.0}};
+  double u[NV];
+  puncture_point(bh, 0.6, 0.0, 0.8, u);  // r = 1, so psi = 1.5
+  check(close(u[i_chi], 1 / std::pow(1.5, 4), 1e-14), T, "chi != psi^-4");
+  check(close(u[i_alpha], 1 / (1.5 * 1.5), 1e-14), T, "alpha != psi^-2");
+  check(u[i_gt11] == 1 && u[i_gt12] == 0 && u[i_trK] == 0 && u[i_beta1] == 0, T, "other variables");
+}
+
+int main() {
+  test_fd_exact();
+  test_fd_order();
+  test_block_sizes();
+  test_extrapolate();
+  test_interp_exact();
+  test_owns_point();
+  test_adm();
+  test_puncture_point();
+  if (failures == 0) std::printf("all unit tests passed\n");
+  return failures == 0 ? 0 : 1;
+}
