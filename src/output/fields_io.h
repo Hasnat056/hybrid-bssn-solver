@@ -1,4 +1,4 @@
-// Output: every rank writes its own owned points to its own file, so no
+// Field files: every rank writes its own owned points to its own file, so no
 // rank has to collect the whole grid. scripts/fields.py puts them together.
 //
 // File format: one line of JSON (the header), then the raw doubles of each

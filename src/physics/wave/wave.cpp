@@ -60,7 +60,7 @@ class Wave : public Physics {
         }
   }
 
-  std::vector<NormEntry> diagnostics(const Block& b, const Fields& u, double t) override {
+  std::vector<NormEntry> norms(const Block& b, const Fields& u, double t, const std::vector<Point>&) override {
     NormEntry ephi{"err_phi"}, epi{"err_pi"}, val{"phi"};
     const double* phi = u.var(0);
     const double* pi = u.var(1);

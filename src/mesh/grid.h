@@ -18,6 +18,9 @@ struct Block {
   double lo[3];   // coordinate of global point 0
   double dx[3];   // grid spacing
   size_t npts;    // stored points per variable
+  // outer[d][0/1]: the low/high face of this block in direction d is an
+  // outer face of the whole grid (no neighbour, not periodic).
+  bool outer[3][2] = {{false, false}, {false, false}, {false, false}};
 
   size_t idx(int i, int j, int k) const {
     return (static_cast<size_t>(k) * s[1] + j) * s[0] + i;

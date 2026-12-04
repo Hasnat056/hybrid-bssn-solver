@@ -4,18 +4,19 @@
 
 #include "core/par.h"
 
-Diagnostics::Diagnostics(const std::string& out_dir, long long global_points) : npts_(global_points) {
+NormsFile::NormsFile(const std::string& out_dir, const std::vector<std::string>& extra_names)
+    : extra_names_(extra_names) {
   if (par::rank() == 0) {
     f_ = std::fopen((out_dir + "/norms.csv").c_str(), "w");
     if (!f_) par::abort("cannot write " + out_dir + "/norms.csv");
   }
 }
 
-Diagnostics::~Diagnostics() {
+NormsFile::~NormsFile() {
   if (f_) std::fclose(f_);
 }
 
-bool Diagnostics::record(int step, double t, const std::vector<NormEntry>& local) {
+bool NormsFile::record(int step, double t, const std::vector<NormEntry>& local, const std::vector<double>& extra) {
   bool finite = true;
   std::vector<double> l2(local.size()), mx(local.size());
   for (size_t q = 0; q < local.size(); ++q) {
@@ -23,7 +24,8 @@ bool Diagnostics::record(int step, double t, const std::vector<NormEntry>& local
     // so all ranks see the same answer and stop together.
     double s = par::sum(local[q].sumsq);
     double m = par::max(std::isnan(local[q].maxabs) ? INFINITY : local[q].maxabs);
-    l2[q] = std::sqrt(s / static_cast<double>(npts_));
+    long long n = par::sum(local[q].count);
+    l2[q] = n > 0 ? std::sqrt(s / static_cast<double>(n)) : 0.0;
     mx[q] = m;
     if (!std::isfinite(l2[q]) || !std::isfinite(mx[q])) finite = false;
   }
@@ -31,17 +33,22 @@ bool Diagnostics::record(int step, double t, const std::vector<NormEntry>& local
     if (!header_done_) {
       std::fprintf(f_, "step,time");
       for (auto& e : local) std::fprintf(f_, ",%s_L2,%s_max", e.name.c_str(), e.name.c_str());
+      for (auto& name : extra_names_) std::fprintf(f_, ",%s", name.c_str());
       std::fprintf(f_, "\n");
       header_done_ = true;
     }
-    std::fprintf(f_, "%d,%.10e", step, t);
     char buf[64];
-    last_ = "step " + std::to_string(step);
-    std::snprintf(buf, sizeof buf, " t=%.4f", t);
-    last_ += buf;
+    std::fprintf(f_, "%d,%.10e", step, t);
+    std::snprintf(buf, sizeof buf, "step %d t=%.4f", step, t);
+    last_ = buf;
     for (size_t q = 0; q < local.size(); ++q) {
       std::fprintf(f_, ",%.10e,%.10e", l2[q], mx[q]);
       std::snprintf(buf, sizeof buf, " %s=%.3e", local[q].name.c_str(), l2[q]);
+      last_ += buf;
+    }
+    for (size_t q = 0; q < extra.size(); ++q) {
+      std::fprintf(f_, ",%.10e", extra[q]);
+      std::snprintf(buf, sizeof buf, " %s=%.4g", extra_names_[q].c_str(), extra[q]);
       last_ += buf;
     }
     std::fprintf(f_, "\n");

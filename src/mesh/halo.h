@@ -8,6 +8,7 @@
 #pragma once
 #include <vector>
 
+#include "core/timer.h"
 #include "mesh/decomp.h"
 #include "mesh/grid.h"
 
@@ -16,9 +17,9 @@ class Halo {
   Halo(const Block& b, const Decomp& dc, int nvars);
   // Fills the ghost layers of all nvars variables stored one after another in u.
   void exchange(double* u);
-  double comm_time = 0;  // seconds spent in exchange() so far (all of the below)
-  double wait_time = 0;  // ... of which waiting in MPI_Waitall (transfer + waiting for slower ranks)
-  double copy_time = 0;  // ... of which packing, unpacking and local periodic copies
+  Timer total;  // time spent in exchange() so far (all of the below)
+  Timer wait;   // ... of which waiting in MPI_Waitall (transfer + waiting for slower ranks)
+  Timer copy;   // ... of which packing, unpacking and local periodic copies
   long long bytes_sent = 0;
 
  private:

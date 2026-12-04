@@ -1,0 +1,30 @@
+#include "mesh/boundary.h"
+
+// Fills ghost layer g in direction d. `step` points inward: +1 on the low
+// side, -1 on the high side.
+static void extrapolate_layer(const Block& b, double* u, int nvars, int d, int g, int step) {
+  const long long stride[3] = {1, b.s[0], static_cast<long long>(b.s[0]) * b.s[1]};
+  const long long s = stride[d] * step;
+  int lo[3] = {0, 0, 0}, hi[3] = {b.s[0], b.s[1], b.s[2]};
+  lo[d] = g;
+  hi[d] = g + 1;
+#pragma omp parallel for collapse(2) schedule(static)
+  for (int v = 0; v < nvars; ++v)
+    for (int k = lo[2]; k < hi[2]; ++k) {
+      double* f = u + v * b.npts;
+      for (int j = lo[1]; j < hi[1]; ++j)
+        for (int i = lo[0]; i < hi[0]; ++i) {
+          const size_t p = b.idx(i, j, k);
+          f[p] = 3.0 * f[p + s] - 3.0 * f[p + 2 * s] + f[p + 3 * s];
+        }
+    }
+}
+
+void fill_outer_ghosts(const Block& b, double* u, int nvars) {
+  for (int d = 0; d < 3; ++d) {
+    if (b.outer[d][0])
+      for (int g = NG - 1; g >= 0; --g) extrapolate_layer(b, u, nvars, d, g, +1);
+    if (b.outer[d][1])
+      for (int g = NG + b.n[d]; g < b.n[d] + 2 * NG; ++g) extrapolate_layer(b, u, nvars, d, g, -1);
+  }
+}

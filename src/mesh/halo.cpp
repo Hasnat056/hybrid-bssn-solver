@@ -82,7 +82,7 @@ void Halo::copy_slab(double* u, int d, int from, int to) const {
 }
 
 void Halo::exchange(double* u) {
-  double t0 = par::wtime();
+  total.start();
   for (int d = 0; d < 3; ++d) {
     int n = b_.n[d];
     int lo_nbr = dc_.nbr[d][0], hi_nbr = dc_.nbr[d][1];
@@ -93,10 +93,10 @@ void Halo::exchange(double* u) {
 
     if (lo_nbr == dc_.rank && hi_nbr == dc_.rank) {
       // Periodic and not split: wrap around inside this rank.
-      double tc = par::wtime();
+      copy.start();
       copy_slab(u, d, own_hi, ghost_lo);
       copy_slab(u, d, own_lo, ghost_hi);
-      copy_time += par::wtime() - tc;
+      copy.stop();
       continue;
     }
 #ifndef NO_MPI
@@ -106,7 +106,7 @@ void Halo::exchange(double* u) {
     // Tag 2d: data moving towards the low side; 2d+1: towards the high side.
     if (hi_nbr >= 0) MPI_Irecv(recv_hi_.data(), (int)m, MPI_DOUBLE, hi_nbr, 2 * d, dc_.comm, &req[nreq++]);
     if (lo_nbr >= 0) MPI_Irecv(recv_lo_.data(), (int)m, MPI_DOUBLE, lo_nbr, 2 * d + 1, dc_.comm, &req[nreq++]);
-    double tc = par::wtime();
+    copy.start();
     if (lo_nbr >= 0) {
       pack(u, d, own_lo, send_lo_.data());
       MPI_Isend(send_lo_.data(), (int)m, MPI_DOUBLE, lo_nbr, 2 * d, dc_.comm, &req[nreq++]);
@@ -117,17 +117,17 @@ void Halo::exchange(double* u) {
       MPI_Isend(send_hi_.data(), (int)m, MPI_DOUBLE, hi_nbr, 2 * d + 1, dc_.comm, &req[nreq++]);
       bytes_sent += m * sizeof(double);
     }
-    copy_time += par::wtime() - tc;
-    double tw = par::wtime();
+    copy.stop();
+    wait.start();
     MPI_Waitall(nreq, req, MPI_STATUSES_IGNORE);
-    wait_time += par::wtime() - tw;
-    tc = par::wtime();
+    wait.stop();
+    copy.start();
     if (lo_nbr >= 0) unpack(u, d, ghost_lo, recv_lo_.data());
     if (hi_nbr >= 0) unpack(u, d, ghost_hi, recv_hi_.data());
-    copy_time += par::wtime() - tc;
+    copy.stop();
 #else
     (void)ghost_lo; (void)ghost_hi; (void)own_lo; (void)own_hi;
 #endif
   }
-  comm_time += par::wtime() - t0;
+  total.stop();
 }

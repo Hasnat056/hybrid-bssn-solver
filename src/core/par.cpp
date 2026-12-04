@@ -24,6 +24,9 @@ double wtime() { return MPI_Wtime(); }
 double sum(double v) { double r; MPI_Allreduce(&v, &r, 1, MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD); return r; }
 double max(double v) { double r; MPI_Allreduce(&v, &r, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD); return r; }
 long long sum(long long v) { long long r; MPI_Allreduce(&v, &r, 1, MPI_LONG_LONG, MPI_SUM, MPI_COMM_WORLD); return r; }
+void sum(std::vector<double>& v) {
+  MPI_Allreduce(MPI_IN_PLACE, v.data(), static_cast<int>(v.size()), MPI_DOUBLE, MPI_SUM, MPI_COMM_WORLD);
+}
 void bcast(std::string& s) {
   int n = static_cast<int>(s.size());
   MPI_Bcast(&n, 1, MPI_INT, 0, MPI_COMM_WORLD);
@@ -57,6 +60,7 @@ double wtime() {
 double sum(double v) { return v; }
 double max(double v) { return v; }
 long long sum(long long v) { return v; }
+void sum(std::vector<double>&) {}
 void bcast(std::string&) {}
 std::vector<double> gather(const std::vector<double>& v) { return v; }
 void barrier() {}

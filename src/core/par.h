@@ -21,6 +21,7 @@ double wtime();             // wall clock time in seconds
 double sum(double v);       // global sum over all ranks
 double max(double v);       // global maximum over all ranks
 long long sum(long long v);
+void sum(std::vector<double>& v);   // element-wise global sum, in place
 void bcast(std::string& s); // from rank 0 to everyone
 std::vector<double> gather(const std::vector<double>& v); // concatenated on rank 0
 void barrier();

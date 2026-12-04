@@ -90,6 +90,8 @@ Block make_block(const Decomp& dc, const int global_n[3], const double lo[3], co
     // Periodic: N points cover [lo, hi) and point N is point 0 again.
     // Otherwise the N points include both ends.
     b.dx[d] = dc.periodic[d] ? (hi[d] - lo[d]) / N : (hi[d] - lo[d]) / (N - 1);
+    b.outer[d][0] = (dc.nbr[d][0] < 0);
+    b.outer[d][1] = (dc.nbr[d][1] < 0);
   }
   b.npts = static_cast<size_t>(b.s[0]) * b.s[1] * b.s[2];
   return b;

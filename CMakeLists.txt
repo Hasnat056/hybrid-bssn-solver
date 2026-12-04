@@ -26,9 +26,10 @@ find_package(OpenMP REQUIRED COMPONENTS CXX)
 set(SOLVER_SOURCES
   src/main.cpp
   src/core/par.cpp src/core/params.cpp
-  src/mesh/grid.cpp src/mesh/decomp.cpp src/mesh/halo.cpp
+  src/mesh/grid.cpp src/mesh/decomp.cpp src/mesh/halo.cpp src/mesh/boundary.cpp
   src/time/rk4.cpp
-  src/output/norms.cpp src/output/fields_io.cpp
+  src/output/norms.cpp src/output/fields_io.cpp src/output/run_log.cpp
+  src/driver/simulation.cpp src/driver/tracker.cpp
   src/physics/wave/wave.cpp
   src/physics/bssn/bssn.cpp)
 

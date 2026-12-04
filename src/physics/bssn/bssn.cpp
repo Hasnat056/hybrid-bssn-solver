@@ -237,7 +237,7 @@ class Bssn : public Physics {
         }
   }
 
-  std::vector<NormEntry> diagnostics(const Block& b, const Fields& f, double t) override {
+  std::vector<NormEntry> norms(const Block& b, const Fields& f, double t, const std::vector<Point>&) override {
     const int nk = b.n[2];
     // One partial sum per k-plane, added up in order afterwards, so the
     // result does not depend on the number of threads.
@@ -279,11 +279,7 @@ class Bssn : public Physics {
     std::vector<NormEntry> out(gw ? NQ : 7);
     for (size_t q = 0; q < out.size(); ++q) {
       out[q].name = names[q];
-      for (int kk = 0; kk < nk; ++kk) {
-        const NormEntry& e = part[static_cast<size_t>(kk) * NQ + q];
-        out[q].sumsq += e.sumsq;
-        if (e.maxabs > out[q].maxabs || e.maxabs != e.maxabs) out[q].maxabs = e.maxabs;
-      }
+      for (int kk = 0; kk < nk; ++kk) combine(out[q], part[static_cast<size_t>(kk) * NQ + q]);
     }
     return out;
   }

@@ -35,7 +35,7 @@ These rules come from NFR5 and are used to judge every module.
                        interp)
 ```
 
-The arrows go down only. `physics/*` uses `mesh/grid.h`, `mesh/interp.h`, `physics/fd.h` and `core/params.h`, and nothing from `driver/`, `output/` or `core/par`.
+The arrows go down only. `physics/*` uses `mesh/grid.h`, `mesh/interp.h`, `physics/fd.h` and `core/params.h`, and nothing from `driver/` or `output/`. The one thing it takes from `core/par` is `par::abort`, to stop on a bad parameter; it never sends or receives data.
 
 ## 4. Modules and interfaces
 

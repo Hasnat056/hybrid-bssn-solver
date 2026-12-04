@@ -1,6 +1,5 @@
 #include "time/rk4.h"
 
-#include "core/par.h"
 
 // u = u0 + c * k and acc += w * k, over the whole array. Ghost entries of k
 // are always zero (rhs only writes owned points), so ghosts of u just get
@@ -15,20 +14,20 @@ static void axpy_stage(double* __restrict u, const double* __restrict u0, const 
 }
 
 void RK4::step(Fields& u, double dt, const std::function<void(Fields&, Fields&)>& eval,
-               const std::function<void(Fields&)>& after, double& update_time) {
+               const std::function<void(Fields&)>& after) {
   const size_t n = u.data.size();
-  double t0 = par::wtime();
+  update.start();
   u0_.data = u.data;
 #pragma omp parallel for schedule(static)
   for (size_t q = 0; q < n; ++q) acc_.data[q] = 0.0;
-  update_time += par::wtime() - t0;
+  update.stop();
 
   const double c[3] = {0.5 * dt, 0.5 * dt, dt};  // where stages 2, 3, 4 are evaluated
   const double w[4] = {1.0, 2.0, 2.0, 1.0};      // weights of k1..k4
 
   for (int s = 0; s < 4; ++s) {
     eval(u, k_);
-    t0 = par::wtime();
+    update.start();
     if (s < 3) {
       axpy_stage(u.ptr(), u0_.ptr(), k_.ptr(), acc_.ptr(), c[s], w[s], n);
     } else {
@@ -41,6 +40,6 @@ void RK4::step(Fields& u, double dt, const std::function<void(Fields&, Fields&)>
       for (size_t q = 0; q < n; ++q) uu[q] = u0[q] + h * (a[q] + k[q]);
     }
     after(u);
-    update_time += par::wtime() - t0;
+    update.stop();
   }
 }
