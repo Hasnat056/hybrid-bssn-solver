@@ -1,0 +1,320 @@
+# Design: Hybrid MPI/OpenMP BSSN Solver
+
+CSC 440 Parallel and Distributed Computing, semester project.
+Iteration 1, phase 2 (design). Version 1.0, 4 December 2026.
+Built on `requirements.md` v1.0; requirement numbers (FR, NFR, AC) refer to that file.
+
+## 1. Purpose
+
+This document says how the solver is built: which modules there are, what each one does, how they talk to each other, what goes in and out of files, and which numerical methods are used. It covers the whole project, so that tiers 2 and 3 fit into the same structure, but only the parts marked "iteration 1" are built now.
+
+The existing tier 1 code is kept where it already does the right thing. Section 9 lists what moves, what changes and what is new.
+
+## 2. Design rules
+
+These rules come from NFR5 and are used to judge every module.
+
+1. **One job per module.** The first lines of each header say what the module does, and what it does not do.
+2. **Physics never calls MPI.** A physics module only sees one block of the grid with its ghost layers. It can be tested in the serial build exactly as in the parallel one.
+3. **The driver never knows about BSSN.** The driver moves data, fills ghosts, steps in time and writes files. It never uses a BSSN variable name or index.
+4. **Plain code first.** We use plain structs and free functions. The only class hierarchy is `Physics`, because the driver really has to run two different sets of equations (wave and BSSN). No templates, no design patterns for their own sake.
+5. **Same arithmetic in every layout.** Each grid point is updated with exactly the same operations, whatever P and T are. This is what makes NFR1 (bit for bit equal results) possible. Anything that adds numbers over many points (norms) is the only place where the result may differ in the last digits.
+
+## 3. Module overview
+
+```
+                       main.cpp
+                          |
+                   driver/simulation  -------------------------------+
+                   /     |      \        \                           |
+         core/params  mesh/*   time/rk4   output/*            physics/physics.h
+         core/par     (grid,                (norms,            /              \
+         core/timer    decomp,               fields_io,   physics/wave    physics/bssn/*
+                       halo,                 run_log)                      (uses generated/
+                       boundary,                                            bssn_kernels.h)
+                       interp)
+```
+
+The arrows go down only. `physics/*` uses `mesh/grid.h`, `mesh/interp.h`, `physics/fd.h` and `core/params.h`, and nothing from `driver/`, `output/` or `core/par`.
+
+## 4. Modules and interfaces
+
+### 4.1 core/
+
+| File | Job | Public interface |
+|---|---|---|
+| `par.h/.cpp` | Thin wrapper for the few MPI calls we use. With `-DNO_MPI` every call has a one-process version, so no other file needs `#ifdef`. | `init, finalize, rank, size, num_threads, wtime, sum(double), sum(long long), max, bcast(string), gather(vector<double>), barrier, abort` (unchanged) |
+| `params.h/.cpp` | Reads the parameter file on rank 0, broadcasts it, applies `key=value` command line overrides. | `Params::load(argc, argv)`, `str, num, integer, list, has, dump` (unchanged) |
+| `timer.h` | Adds up the time spent in one kind of work. | `struct Timer { double total = 0; void start(); void stop(); };` |
+
+`Timer` replaces the many `double t0 = par::wtime(); ... += par::wtime() - t0;` pairs that are spread around `main.cpp` and `rk4.cpp` today.
+
+### 4.2 mesh/
+
+| File | Job | Public interface |
+|---|---|---|
+| `grid.h/.cpp` | Data of one block: sizes, offsets, coordinates, storage. | `NG = 3`, `struct Block`, `struct Region`, `struct Fields`, `owned_region(b)` |
+| `decomp.h/.cpp` | Chooses the process layout and builds each block. | `make_decomp(gn, periodic, forced_dims)`, `make_block(dc, gn, lo, hi)` |
+| `halo.h/.cpp` | Fills ghost layers that belong to a neighbour process, or to this process across a periodic direction. | `class Halo { exchange(double* u); comm_time, wait_time, copy_time, bytes_sent }` |
+| `boundary.h/.cpp` | Fills ghost layers on the outer (non-periodic) faces of the whole grid by extrapolation. Knows nothing about physics. | `void fill_outer_ghosts(const Block& b, double* u, int nvars);` |
+| `interp.h` | Value of a field at any point inside the owned part of a block. | `bool owns_point(const Block&, const double x[3]);` `double interpolate(const Block&, const double* f, const double x[3]);` |
+
+Changes to `Block`: it gets `bool outer[3][2]`, which is true when that face of the block is an outer face of the whole grid. `make_block` sets it from the neighbour table (`nbr == -1`). Physics uses it to know where to apply the outer boundary, without seeing the `Decomp` or MPI.
+
+Changes to `decomp`: the periodic flags come from the parameter `periodic` (default `1 1 1`) instead of being fixed in `main.cpp`. For a non-periodic direction the N points include both ends, so dx = (upper − lower) / (N − 1). This is already how `make_block` computes dx.
+
+**Ghost filling order.** `Simulation` always calls `halo.exchange(u)` and then `fill_outer_ghosts(b, u, nv)`. The halo goes x, then y, then z, as before. The boundary fill also goes x, then y, then z, and each pass covers the full stored size in the other two directions, ghosts included. Section 6.2 shows why this fills edges and corners correctly in every layout.
+
+**Extrapolation rule.** Each outer ghost value is found by quadratic extrapolation from the three points just inside it, working outward one layer at a time:
+
+    f[g] = 3 f[g+1] − 3 f[g+2] + f[g+3]        (low side, g = 2, 1, 0)
+
+This is exact for any parabola. It uses only values that are already final, so it gives the same answer on any layout.
+
+**Interpolation rule.** `interpolate` uses 4-point Lagrange interpolation in each direction (4 x 4 x 4 = 64 points), which is 4th-order accurate and only needs the 2 points on each side, so it stays inside the 3 ghost layers. `owns_point` uses the rule "x is owned by the block whose owned index range contains floor((x − lo) / dx)". Every point of the grid is owned by exactly one process.
+
+### 4.3 time/
+
+| File | Job | Public interface |
+|---|---|---|
+| `rk4.h/.cpp` | One classic RK4 step. Does not know what the equations are or how ghosts are filled; the caller passes these in. | `RK4(nvars, npts)`, `step(u, dt, eval, after)`, `Timer update` |
+
+The logic is unchanged. The only change is that the `double& update_time` argument becomes a `Timer` member, read by the driver at the end.
+
+### 4.4 physics/
+
+`physics.h` is the contract between the driver and any set of equations:
+
+```cpp
+class Physics {
+ public:
+  virtual ~Physics() = default;
+  virtual std::string name() const = 0;
+  virtual std::vector<std::string> var_names() const = 0;
+  int nvars() const;
+
+  // Setup
+  virtual void initial_data(const Block& b, Fields& u) = 0;                // owned points
+  virtual bool finish_initial_data(const Block& b, Fields& u) { return false; }  // ghosts filled
+
+  // Time evolution (ghosts of u are filled)
+  virtual void rhs(const Block& b, const Fields& u, Fields& r, const Region& reg) = 0;
+  virtual void outer_rhs(const Block& b, const Fields& u, Fields& r) {}   // NEW: outer faces only
+  virtual void after_update(const Block& b, Fields& u) {}
+
+  // Diagnostics (ghosts of u are filled)
+  virtual std::vector<NormEntry> norms(const Block& b, const Fields& u, double t,
+                                       const std::vector<Point>& tracked) = 0;
+
+  // Tracked points (NEW). Empty for tier 1, one point for tier 2, two for tier 3.
+  virtual std::vector<Point> tracked_start() const { return {}; }
+  virtual std::vector<std::string> probe_names() const { return {}; }    // first 3: dx/dt, dy/dt, dz/dt
+  virtual void probe(const Block& b, const Fields& u, const Point& x, double* out) const {}
+};
+```
+
+`Point` is `std::array<double, 3>`. `norms` is the old `diagnostics`, renamed so it is not confused with the output module. It now also gets the tracked positions, so BSSN can leave out a sphere around each puncture.
+
+**physics/fd.h:** finite difference stencils, unchanged (`d1, d2, d11, up, ko`).
+
+**physics/wave/wave.cpp:** scalar wave equation, unchanged apart from the new `norms` name.
+
+**physics/bssn/**, split by job:
+
+| File | Job |
+|---|---|
+| `bssn.cpp` | The `Physics` class for BSSN. Reads the BSSN parameters, chooses the initial data, and loops over points calling the pieces below. Only wiring, no formulas. |
+| `point_derivs.h/.cpp` | Everything taken from neighbours of one point: values, centred first derivatives of all 24 variables, second derivatives of the 11 variables that need them, upwind advection terms, Kreiss-Oliger sums. **One copy**, used by `rhs`, `norms` and `finish_initial_data`. Today the second-derivative block is written out twice in `bssn.cpp`. |
+| `algebraic.h/.cpp` | Fixes applied after each RK4 stage: det(g̃) = 1, trace of Ã = 0, chi ≥ chi_floor. |
+| `adm.h/.cpp` | `adm_to_bssn(g, K, alpha, beta, u)`: physical metric and curvature at one point to BSSN variables. |
+| `sommerfeld.h/.cpp` | Outer boundary right hand side (section 6.3). |
+| `initial_data/gauge_wave.h/.cpp` | Exact gauge wave at (x, y, z, t). Also used for the error norms. |
+| `initial_data/flat_noise.h/.cpp` | Flat space, and the hash noise for robust stability. |
+| `initial_data/puncture.h/.cpp` | NEW: Brill-Lindquist puncture data (section 6.1). Written for any number of punctures, so tier 3 only adds a second entry in the parameter file. |
+| `initial_data/pulse.h/.cpp` | NEW: flat space with a Gaussian bump in the lapse, used only to test the outer boundary (AC7). |
+| `generated/bssn_kernels.h` | Output of `codegen/bssn_codegen.py`: `rhs_point`, `constraints_point`, `gamma_from_metric`. Unchanged. |
+
+Each initial data file has the same shape: a small parameter struct, a function that reads it from `Params`, and a function `void ..._point(const Params_struct&, double x, double y, double z, double t, double* u)` that fills all 24 values at one point. `bssn.cpp` picks one with a plain `if` on `bssn_test`.
+
+### 4.5 output/
+
+| File | Job | Public interface |
+|---|---|---|
+| `norms.h/.cpp` | Turns local norm parts into global norms (`par::sum`, `par::max`), writes `norms.csv` on rank 0, returns false on NaN or Inf. Was `diagnostics.*`. | `class NormsFile { NormsFile(dir, gpts); bool record(step, t, local_norms, probes); std::string last_line(); }` |
+| `fields_io.h/.cpp` | Each process writes its owned points to its own file. Was `io.*`. | `write_fields(dir, step, t, b, u, names)`, `make_dir(dir)` |
+| `run_log.h/.cpp` | `log.txt` (settings, layout, one line per diagnostic step, final summary) and `timings.csv`. Moved out of `main.cpp`. | `class RunLog { RunLog(dir); void header(...); void line(string); void timings(const RunTimes&); }` |
+
+### 4.6 driver/
+
+| File | Job |
+|---|---|
+| `simulation.h/.cpp` | Owns the block, fields, halo, RK4, physics and output objects, and runs the five stages: setup, initial data, time loop, diagnostics, output. |
+| `tracker.h/.cpp` | Positions of the tracked points (punctures). Each step, the process that owns a point asks `physics.probe` for its values; `par::sum` gives every process the same values; the position moves by dt times the first 3 values. |
+
+`main.cpp` shrinks to:
+
+```cpp
+int main(int argc, char** argv) {
+  par::init(&argc, &argv);
+  Simulation sim(Params::load(argc, argv));
+  int code = sim.run();
+  par::finalize();
+  return code;
+}
+```
+
+## 5. Data layout and files
+
+### 5.1 Memory
+
+The layout is unchanged: one contiguous array per variable (structure of arrays), index `(k * s1 + j) * s0 + i` with i fastest, owned points at `[NG, NG + n)` in each direction. RK4 keeps 4 copies of the state (u, u0, the running sum and k). For BSSN that is 24 x 4 x 8 = 768 bytes per stored point.
+
+### 5.2 Variables (BSSN, storage order)
+
+`chi, gt11, gt12, gt13, gt22, gt23, gt33, At11, At12, At13, At22, At23, At33, trK, Gt1, Gt2, Gt3, alpha, beta1, beta2, beta3, B1, B2, B3` (24 in all). Second derivatives are needed for `chi`, the 6 `gt`, `alpha` and the 3 `beta` (11 variables).
+
+### 5.3 Output files (in `out_dir`)
+
+| File | Written by | Contents |
+|---|---|---|
+| `log.txt` | rank 0 | settings, layout, all parameters, one line per diagnostic step, timing summary |
+| `norms.csv` | rank 0 | `step, time`, then `<name>_L2, <name>_max` per norm, then one column per probe value per tracked point (`p0_x, p0_y, p0_z, p0_alpha, p0_chi`) |
+| `timings.csv` | rank 0 | one row per rank: `rank, ranks, threads, steps, loop_s, rhs_s, halo_s, halo_wait_s, halo_copy_s, bc_s, update_s, diag_s, io_s, bytes_sent, owned_points` (`bc_s` is new: outer ghost filling plus outer RHS) |
+| `fields_<step>_r<rank>.bin` | every rank | one line of JSON header (`step, time, rank, gn, off, n, lo, dx, vars`), then the raw doubles of the owned points, variable by variable, i fastest. Unchanged, so `scripts/fields.py` keeps working. |
+
+## 6. Numerical methods
+
+### 6.1 Single black hole initial data (FR6.1)
+
+For punctures of masses M_a at positions c_a:
+
+    psi = 1 + sum_a M_a / (2 |x − c_a|)
+    g_ij = psi^4 delta_ij,  K_ij = 0
+
+In BSSN variables this is chi = psi^(-4), g̃_ij = delta_ij, Ã_ij = 0, K = 0 and Γ̃^i = 0. We set these directly instead of going through `adm_to_bssn`, which gives the same values but with rounding. The starting gauge is alpha = psi^(-2) (the "pre-collapsed" lapse), beta^i = 0, B^i = 0.
+
+**Grid.** The box is [−L, L]^3 with an even number of points N, non-periodic. The points sit at −L + i dx with dx = 2L / (N − 1). With N even, the middle falls between two points, so the closest points to the origin are at distance dx √3 / 2 and none is on the puncture (FR6.3). For 64^3 and L = 16M, dx = 32M / 63 ≈ 0.508M, and the nearest point is about 0.44M from the puncture.
+
+### 6.2 Outer ghosts in a split grid
+
+The halo exchange fills a ghost slab only where a neighbour process exists. Ghosts on the outer faces are filled afterwards by `fill_outer_ghosts`, in x, then y, then z order, each pass over the full stored extent of the other two directions.
+
+Here is why edges and corners come out right. Take a corner ghost point that is outside the grid in both x and y. The x pass fills it from points that are inside in x but still outside in y, so it may use values that are not final yet. Then the y pass overwrites it from points that are inside in y. Those points are x-ghosts on the outer x face, already filled by the x pass from final values. So the last write always uses final values. The same argument works for z, and for ghosts next to a neighbour process, since the neighbour data arrived during the halo exchange, before any extrapolation. Every process does exactly the same extrapolation arithmetic on exactly the same values, so the result is the same on every layout (NFR1).
+
+### 6.3 Sommerfeld outer boundary (FR4)
+
+Far from the black hole each variable behaves like an outgoing spherical wave on top of its flat space value f0:
+
+    f = f0 + u(r − t) / r
+
+which gives the condition
+
+    d_t f = − (x^i / r) d_i f − (f − f0) / r
+
+with wave speed 1. The value f0 is 1 for chi, alpha, gt11, gt22 and gt33, and 0 for all others.
+
+**Where it is applied.** `rhs` is first computed on all owned points, using the extrapolated outer ghosts. Then `outer_rhs` replaces the right hand side on the owned points of the outermost layer, that is every owned point with index 0 or N − 1 in some outer direction, with the Sommerfeld value. The derivatives d_i f use the normal centred 4th-order stencil `fd::d1`, which reaches into the extrapolated ghosts. Kreiss-Oliger dissipation is not added on this layer.
+
+**If AC7 fails** (too much reflection), the fallback is to apply the condition on the outer 3 layers instead of 1. This only changes the region passed to `outer_rhs`, so it is a small change.
+
+### 6.4 Gauge (FR6.2)
+
+Both gauges are already in the generated kernel, selected at run time:
+
+    d_t alpha  = beta^j d_j alpha − 2 alpha K                         (1+log, lapse = 1+log)
+    d_t beta^i = (3/4) B^i + beta^j d_j beta^i                        (shift = gammadriver, shift_advect = 1)
+    d_t B^i    = d_t Γ̃^i − beta^j d_j Γ̃^i − eta B^i + beta^j d_j B^i
+
+The code generator was checked against these formulas (`codegen/bssn_codegen.py`, lines 204 to 211). All `beta^j d_j` terms use the 4th-order upwind stencil `fd::up`. For tier 2, eta = 2 / M = 2.
+
+### 6.5 Dissipation and floors
+
+Kreiss-Oliger dissipation with sigma = 0.1 is added to every variable on every owned point except the outermost layer. Since 1+log drives chi to zero at the puncture, chi is kept above `chi_floor` = 1e-6 after each stage, as in the existing code.
+
+### 6.6 Puncture tracking (FR6.4)
+
+The puncture moves with velocity −beta^i at its position. After each full time step:
+
+1. ghosts of u are filled,
+2. the process that owns the point interpolates beta^i, alpha and chi there (`mesh/interp.h`),
+3. `par::sum` shares the values (the other processes add 0),
+4. x_p ← x_p − dt beta(x_p).
+
+This is a first-order (Euler) update. It is enough for tier 2, where the puncture stays at the origin. For tier 3, if the measured track turns out too rough, the update can be moved inside the RK4 stages without changing any other module.
+
+The ghost fill in step 1 is an extra halo exchange per step, which is about 1 in 5 of all exchanges. It is only done when there are tracked points, so tier 1 timing is not affected.
+
+### 6.7 Masked norms
+
+For tier 2 the constraint norms skip points closer than `r_mask` to any tracked point (default 2M), because the puncture itself is a singular point where the constraints never converge. The L2 norm is then divided by the number of points actually counted, not the full grid size. `NormEntry` gets a `count` field for this.
+
+## 7. Parameters
+
+All parameters, with defaults. "New" means added in iteration 1.
+
+| Key | Default | Meaning |
+|---|---|---|
+| **Grid and run** | | |
+| `physics` | `wave` | `wave` or `bssn` |
+| `n` | `32 32 32` | global points per direction |
+| `lower`, `upper` | `0 0 0`, `1 1 1` | box corners |
+| `periodic` (new) | `1 1 1` | 1 periodic, 0 outer boundary |
+| `dims` | `0 0 0` | process layout; 0 means automatic |
+| `cfl` | `0.25` | dt = cfl × smallest dx |
+| `t_end` or `steps` | (none) | run length |
+| `diag_every` | `10` | steps between norms |
+| `out_every` | `0` | steps between field files (0 means final only) |
+| `write_fields` | `1` | 0 turns off field files |
+| `out_dir` | `runs/out` | output folder |
+| **Wave** | | |
+| `wave_modes` | `1 1 1` | standing wave modes |
+| **BSSN** | | |
+| `bssn_test` | `gauge_wave` | `gauge_wave`, `robust_stability`, `minkowski`, `pulse` (new), `puncture` (new) |
+| `lapse` | `harmonic` for gauge wave, else `1+log` | lapse condition |
+| `shift` | `none` | `none` or `gammadriver` |
+| `shift_advect` | same as shift | 1 adds the beta.d terms to the shift equations |
+| `eta` | `2.0` | Gamma-driver damping |
+| `ko_sigma` | `0.0` | Kreiss-Oliger strength |
+| `chi_floor` | `1e-6` | smallest chi allowed |
+| `gw_amp`, `gw_d`, `gw_dir` | `0.01`, `1`, `1 0 0` | gauge wave |
+| `noise_amp`, `seed` | `1e-10`, `1` | robust stability |
+| `pulse_amp`, `pulse_width` (new) | `1e-3`, `1.0` | Gaussian bump in alpha for AC7 |
+| `bh_mass` (new) | `1.0` | list, one mass per puncture |
+| `bh_pos` (new) | `0 0 0` | list, 3 numbers per puncture |
+| `r_mask` (new) | `2.0` | radius left out of the constraint norms around each puncture |
+
+Two new parameter files: `params/single_puncture.par` (64^3, box ±16, `periodic = 0 0 0`, `lapse = 1+log`, `shift = gammadriver`, `eta = 2`, `ko_sigma = 0.1`, `t_end = 50`) and `params/outer_pulse.par` (for AC7).
+
+## 8. Error handling
+
+Errors are kept simple. Bad parameters and I/O failures call `par::abort` with a clear message, which stops all processes. A NaN or Inf in the norms makes `NormsFile::record` return false on every process at the same step (FR9). The driver then writes the last fields and returns exit code 2.
+
+## 9. Change list from the current code
+
+| Current | After | Kind of change |
+|---|---|---|
+| `src/par.*`, `params.*` | `src/core/` | moved |
+| `src/grid.*`, `decomp.*`, `halo.*` | `src/mesh/` | moved; `Block` gets `outer`; periodic flags from parameters |
+| `src/rk4.*` | `src/time/` | moved; `Timer` instead of `double&` |
+| `src/diagnostics.*` | `src/output/norms.*` | renamed; adds probe columns and masked count |
+| `src/io.*` | `src/output/fields_io.*` | renamed |
+| `src/main.cpp` | `src/main.cpp` + `driver/simulation.*` + `output/run_log.*` | split |
+| `src/physics.h`, `src/fd.h`, `src/wave.cpp` | `src/physics/` | moved; interface gains `outer_rhs`, tracked points, `norms` |
+| `src/bssn.cpp` | `src/physics/bssn/*` | split into 8 files, no change to arithmetic |
+| `src/generated/` | `src/physics/bssn/generated/` | moved; codegen output path updated |
+| (none) | `core/timer.h`, `mesh/boundary.*`, `mesh/interp.h`, `driver/tracker.*`, `bssn/sommerfeld.*`, `initial_data/puncture.*`, `initial_data/pulse.*`, `tests/unit_tests.cpp` | new |
+
+The restructure (everything except the new files) must not change a single bit of the tier 1 output. Before starting, the current build is used to save reference runs, and each restructure step is compared with them (test plan, section 3).
+
+## 10. Build
+
+CMake builds two programs from the same sources, as now: `bssn_mpi` (MPI and OpenMP) and `bssn_serial` (`-DNO_MPI`, no OpenMP). The source list in `CMakeLists.txt` uses the new paths, and `src/` is the include root, so includes read like `#include "mesh/halo.h"`. A third target, `unit_tests`, builds `tests/unit_tests.cpp` with the serial sources. The flags stay as they are: `-O3 -march=native -Wall -Wextra -ffp-contract=off`. The last one keeps results bit-identical between the two builds.
+
+## 11. Left for later iterations
+
+The design already leaves room for these:
+
+- **Weighted decomposition (iteration 2):** `make_block` takes per-rank sizes instead of an even split. Only `decomp.cpp` changes.
+- **Faster kernel (iteration 2):** changes stay inside `physics/bssn/bssn.cpp`, `point_derivs.*` and the code generator.
+- **Two punctures (iteration 3):** these need only parameter changes, since `puncture.*` and the tracker already handle a list.
+- **Psi4 extraction (iteration 3):** a new `physics/bssn/psi4.*`. It reports its values through `probe` or `norms`.
