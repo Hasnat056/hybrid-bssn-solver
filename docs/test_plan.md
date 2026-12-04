@@ -12,7 +12,7 @@ This plan says how each acceptance check in `requirements.md` (AC1 to AC12) is r
 1. **Unit tests** (`build/unit_tests`, plain asserts): check single functions with no MPI. They are fast and run on every build.
 2. **Regression tests** (`tests/check.sh` through `ctest`): run the solver and compare results with known answers or with another run. They take about a minute.
 3. **Reference comparison** (restructure only): compares new runs with runs saved from the code before the restructure. The fields must be equal bit for bit.
-4. **Long runs** (AC8, AC9, AC11): run by hand, about 40 minutes each. They are not part of `ctest`. I ask before starting them.
+4. **Long runs** (AC8, AC9, AC11): run by hand, up to about 10 minutes each. They are not part of `ctest`. I ask before starting them.
 
 ## 3. Reference runs (taken before any code change)
 

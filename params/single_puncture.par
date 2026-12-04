@@ -1,0 +1,25 @@
+# Tier 2: a single non-spinning black hole of mass M = 1 at the origin,
+# Brill-Lindquist data, evolved with the moving puncture gauge
+# (1+log lapse, Gamma-driver shift). With an even number of points no
+# grid point sits on the puncture. dx = 16/63 M, about 0.25 M: a coarser
+# grid (dx about 0.5 M) does not resolve the hole and the lapse grows wrongly.
+physics      = bssn
+bssn_test    = puncture
+bh_mass      = 1.0
+bh_pos       = 0 0 0
+lapse        = 1+log
+shift        = gammadriver
+shift_advect = 1
+eta          = 2.0
+ko_sigma     = 0.1
+chi_floor    = 1e-6
+r_mask       = 2.0
+n            = 64 64 64
+lower        = -8 -8 -8
+upper        = 8 8 8
+periodic     = 0 0 0
+cfl          = 0.25
+t_end        = 50
+diag_every   = 10
+out_every    = 40
+out_dir      = runs/single_puncture

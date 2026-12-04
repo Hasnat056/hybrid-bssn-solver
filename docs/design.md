@@ -1,7 +1,7 @@
 # Design: Hybrid MPI/OpenMP BSSN Solver
 
 CSC 440 Parallel and Distributed Computing, semester project.
-Iteration 1, phase 2 (design). Version 1.0, 4 December 2026.
+Iteration 1, phase 2 (design). Version 1.1, 4 December 2026 (1.1: black hole box changed, section 6.1).
 Built on `requirements.md` v1.0; requirement numbers (FR, NFR, AC) refer to that file.
 
 ## 1. Purpose
@@ -193,7 +193,9 @@ For punctures of masses M_a at positions c_a:
 
 In BSSN variables this is chi = psi^(-4), g̃_ij = delta_ij, Ã_ij = 0, K = 0 and Γ̃^i = 0. We set these directly instead of going through `adm_to_bssn`, which gives the same values but with rounding. The starting gauge is alpha = psi^(-2) (the "pre-collapsed" lapse), beta^i = 0, B^i = 0.
 
-**Grid.** The box is [−L, L]^3 with an even number of points N, non-periodic. The points sit at −L + i dx with dx = 2L / (N − 1). With N even, the middle falls between two points, so the closest points to the origin are at distance dx √3 / 2 and none is on the puncture (FR6.3). For 64^3 and L = 16M, dx = 32M / 63 ≈ 0.508M, and the nearest point is about 0.44M from the puncture.
+**Grid.** The box is [−L, L]^3 with an even number of points N, non-periodic. The points sit at −L + i dx with dx = 2L / (N − 1). With N even, the middle falls between two points, so the closest points to the origin are at distance dx √3 / 2 and none is on the puncture (FR6.3). For 64^3 and L = 8M, dx = 16M / 63 ≈ 0.254M, and the nearest point is about 0.22M from the puncture.
+
+**Change during implementation (v1.1).** The first version of this design used L = 16M (dx ≈ 0.51M). Test runs showed that this grid is too coarse for the black hole: the lapse near the puncture climbed to about 0.75 instead of settling into the trumpet shape. With L = 8M (dx ≈ 0.25M) the expected trumpet appears, with the lapse growing roughly linearly away from the puncture, K > 0 near it and the shift pointing outward. The outer boundary is closer, which is acceptable for iteration 1 because AC8 tests stability and the settling of the lapse, not the waves at large radius.
 
 ### 6.2 Outer ghosts in a split grid
 
@@ -283,7 +285,7 @@ All parameters, with defaults. "New" means added in iteration 1.
 | `bh_pos` (new) | `0 0 0` | list, 3 numbers per puncture |
 | `r_mask` (new) | `2.0` | radius left out of the constraint norms around each puncture |
 
-Two new parameter files: `params/single_puncture.par` (64^3, box ±16, `periodic = 0 0 0`, `lapse = 1+log`, `shift = gammadriver`, `eta = 2`, `ko_sigma = 0.1`, `t_end = 50`) and `params/outer_pulse.par` (for AC7).
+Two new parameter files: `params/single_puncture.par` (64^3, box ±8, `periodic = 0 0 0`, `lapse = 1+log`, `shift = gammadriver`, `eta = 2`, `ko_sigma = 0.1`, `t_end = 50`) and `params/outer_pulse.par` (for AC7).
 
 ## 8. Error handling
 

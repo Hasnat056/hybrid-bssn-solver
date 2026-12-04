@@ -32,8 +32,9 @@ set(SOLVER_SOURCES
   src/driver/simulation.cpp src/driver/tracker.cpp
   src/physics/wave/wave.cpp
   src/physics/bssn/bssn.cpp src/physics/bssn/point_derivs.cpp src/physics/bssn/algebraic.cpp
-  src/physics/bssn/adm.cpp
-  src/physics/bssn/initial_data/gauge_wave.cpp src/physics/bssn/initial_data/flat_noise.cpp)
+  src/physics/bssn/adm.cpp src/physics/bssn/sommerfeld.cpp
+  src/physics/bssn/initial_data/gauge_wave.cpp src/physics/bssn/initial_data/flat_noise.cpp
+  src/physics/bssn/initial_data/puncture.cpp src/physics/bssn/initial_data/pulse.cpp)
 
 # Parallel solver: MPI between processes, OpenMP threads inside each.
 add_executable(bssn_mpi ${SOLVER_SOURCES})

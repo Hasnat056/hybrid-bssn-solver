@@ -10,6 +10,8 @@
 //   gauge_wave        flat space in wavy coordinates, exact solution known (tier 1)
 //   robust_stability  flat space plus small random noise (tier 1)
 //   minkowski         plain flat space
+//   pulse             flat space with a bump in the lapse (tests the outer boundary)
+//   puncture          one or more black holes, Brill-Lindquist data (tier 2)
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -19,7 +21,11 @@
 #include "physics/bssn/generated/bssn_kernels.h"
 #include "physics/bssn/initial_data/flat_noise.h"
 #include "physics/bssn/initial_data/gauge_wave.h"
+#include "physics/bssn/initial_data/pulse.h"
+#include "physics/bssn/initial_data/puncture.h"
 #include "physics/bssn/point_derivs.h"
+#include "physics/bssn/sommerfeld.h"
+#include "mesh/interp.h"
 #include "physics/physics.h"
 
 namespace {
@@ -40,7 +46,8 @@ class Bssn : public Physics {
  public:
   explicit Bssn(const Params& p) {
     test_ = p.str("bssn_test", "gauge_wave");
-    if (test_ != "gauge_wave" && test_ != "robust_stability" && test_ != "minkowski")
+    if (test_ != "gauge_wave" && test_ != "robust_stability" && test_ != "minkowski" && test_ != "pulse" &&
+        test_ != "puncture")
       par::abort("unknown bssn_test: " + test_);
     std::string lapse = p.str("lapse", test_ == "gauge_wave" ? "harmonic" : "1+log");
     std::string shift = p.str("shift", "none");
@@ -55,6 +62,9 @@ class Bssn : public Physics {
     gw_ = read_gauge_wave(p);
     noise_amp_ = p.num("noise_amp", 1e-10);
     seed_ = static_cast<uint64_t>(p.integer("seed", 1));
+    pulse_ = read_pulse(p);
+    if (test_ == "puncture") bh_ = read_punctures(p);
+    r_mask_ = p.num("r_mask", 2.0);
   }
 
   std::string name() const override { return "bssn"; }
@@ -69,7 +79,10 @@ class Bssn : public Physics {
   void initial_data(const Block& b, Fields& f) override {
     for_owned(b, [&](int i, int j, int k) {
       double u[NV];
-      if (test_ == "gauge_wave") gauge_wave_point(gw_, b.x(0, i), b.x(1, j), b.x(2, k), 0.0, u);
+      const double x = b.x(0, i), y = b.x(1, j), z = b.x(2, k);
+      if (test_ == "gauge_wave") gauge_wave_point(gw_, x, y, z, 0.0, u);
+      else if (test_ == "puncture") puncture_point(bh_, x, y, z, u);
+      else if (test_ == "pulse") pulse_point(pulse_, x, y, z, u);
       else flat_point(u);
       const size_t p = b.idx(i, j, k);
       for (int v = 0; v < NV; ++v) f.var(v)[p] = u[v];
@@ -126,16 +139,20 @@ class Bssn : public Physics {
       }
   }
 
+  void outer_rhs(const Block& b, const Fields& f, Fields& r) override { sommerfeld_rhs(b, f, r); }
+
   void after_update(const Block& b, Fields& f) override { enforce_algebraic(b, f, chi_floor_); }
 
   // ---- diagnostics
 
-  // Constraint norms (H, M^i, Gt^i - Gt^i from the metric) and, for the
-  // gauge wave, the errors against the exact solution.
-  std::vector<NormEntry> norms(const Block& b, const Fields& f, double t, const std::vector<Point>&) override {
+  // Constraint norms (H, M^i, Gt^i - Gt^i from the metric), plus for the
+  // gauge wave the errors against the exact solution, and for the pulse
+  // the change of the lapse, alpha - 1. Points closer than
+  // r_mask to a tracked point (puncture) are left out of the constraints.
+  std::vector<NormEntry> norms(const Block& b, const Fields& f, double t, const std::vector<Point>& tracked) override {
     const Stencil s(b, sigma_);
-    const bool gw = (test_ == "gauge_wave");
-    const int NQ = NC + 3;  // H, M1..3, G1..3, and 3 gauge wave errors
+    const bool gw = (test_ == "gauge_wave"), pulse = (test_ == "pulse");
+    const int NQ = NC + 3;  // H, M1..3, G1..3, and up to 3 test-specific values
     const int nk = b.n[2];
     // One partial sum per k-plane, added up in order afterwards, so the
     // result does not depend on the number of threads.
@@ -147,6 +164,7 @@ class Bssn : public Physics {
       double u[NV], d1[3 * NV], d2[6 * N_D2], c[NC], ex[NV];
       for (int j = NG; j < NG + b.n[1]; ++j)
         for (int i = NG; i < NG + b.n[0]; ++i) {
+          if (near_any(b.x(0, i), b.x(1, j), b.x(2, k), tracked)) continue;
           const fd::idx_t p = b.idx(i, j, k);
           values_and_d1(f, p, s, u, d1);
           second_derivs(f, p, s, d2);
@@ -157,11 +175,15 @@ class Bssn : public Physics {
             accumulate(e[NC + 0], u[i_alpha] - ex[i_alpha]);
             accumulate(e[NC + 1], u[i_gt11] - ex[i_gt11]);
             accumulate(e[NC + 2], u[i_trK] - ex[i_trK]);
+          } else if (pulse) {
+            accumulate(e[NC], u[i_alpha] - 1.0);
           }
         }
     }
-    const char* names[NQ] = {"H", "M1", "M2", "M3", "G1", "G2", "G3", "err_alpha", "err_gt11", "err_trK"};
-    std::vector<NormEntry> out(gw ? NQ : NC);
+    std::vector<std::string> names = {"H", "M1", "M2", "M3", "G1", "G2", "G3"};
+    if (gw) names.insert(names.end(), {"err_alpha", "err_gt11", "err_trK"});
+    if (pulse) names.push_back("dalpha");
+    std::vector<NormEntry> out(names.size());
     for (size_t q = 0; q < out.size(); ++q) {
       out[q].name = names[q];
       for (int kk = 0; kk < nk; ++kk) combine(out[q], part[static_cast<size_t>(kk) * NQ + q]);
@@ -169,13 +191,39 @@ class Bssn : public Physics {
     return out;
   }
 
+  // ---- tracked points (punctures)
+
+  std::vector<Point> tracked_start() const override {
+    std::vector<Point> pts;
+    for (const auto& c : bh_.pos) pts.push_back(c);
+    return pts;
+  }
+  // The puncture moves with -beta (design.md, section 6.6).
+  std::vector<std::string> probe_names() const override { return {"vx", "vy", "vz", "alpha", "chi"}; }
+  void probe(const Block& b, const Fields& f, const Point& x, double* out) const override {
+    for (int a = 0; a < 3; ++a) out[a] = -interpolate(b, f.var(i_beta1 + a), x.data());
+    out[3] = interpolate(b, f.var(i_alpha), x.data());
+    out[4] = interpolate(b, f.var(i_chi), x.data());
+  }
+
  private:
+  bool near_any(double x, double y, double z, const std::vector<Point>& pts) const {
+    for (const auto& c : pts) {
+      const double dx = x - c[0], dy = y - c[1], dz = z - c[2];
+      if (dx * dx + dy * dy + dz * dz < r_mask_ * r_mask_) return true;
+    }
+    return false;
+  }
+
   std::string test_;
   GaugeParams gauge_{};
   double sigma_ = 0, chi_floor_ = 1e-6;
   GaugeWave gw_;
   double noise_amp_ = 0;
   uint64_t seed_ = 1;
+  Pulse pulse_;
+  Punctures bh_;
+  double r_mask_ = 2.0;
 };
 
 }  // namespace

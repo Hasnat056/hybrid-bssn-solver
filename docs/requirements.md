@@ -1,7 +1,7 @@
 # Requirements: Hybrid MPI/OpenMP BSSN Solver
 
 CSC 440 Parallel and Distributed Computing, semester project.
-Iteration 1, phase 1 (requirements). Version 1.0, 4 December 2026.
+Iteration 1, phase 1 (requirements). Version 1.1, 4 December 2026 (1.1: black hole box changed, see AC8).
 
 ## 1. Purpose
 
@@ -90,13 +90,15 @@ A requirement counts as done only when its acceptance check passes. Iteration 1 
 | AC5 | Robust stability with Kreiss-Oliger sigma = 0.1 to t = 10 | L2 of H at t = 10 not larger than at t = 0, and no NaN | FR5.2 |
 | AC6 | Unit tests | finite difference stencils exact on polynomials up to degree 4; block sizes add up to N; ADM to BSSN conversion correct for a known metric; outer ghost filling correct | NFR5 |
 | AC7 | Outer boundary: flat space with a small Gaussian pulse in the lapse | after the pulse has left the box, the leftover lapse change is below 5% of the starting pulse height | FR4 |
-| AC8 | Single black hole, 64^3, box [-16M, 16M], to t = 50M | no NaN; the lapse at the centre drops below 0.1 and between t = 40M and 50M changes by less than 0.01; the puncture stays within 0.1 dx of the origin | FR6 |
-| AC9 | Single black hole at 48^3 and 64^3 to t = 10M | measured convergence order of the H constraint outside r = 2M is at least 2 (puncture codes do not reach the full 4 near the puncture) | FR6, NFR2 |
+| AC8 | Single black hole, 64^3, box [-8M, 8M], to t = 50M | no NaN; the lapse at the centre drops below 0.1 and between t = 40M and 50M changes by less than 0.01; the puncture stays within 0.1 dx of the origin | FR6 |
+| AC9 | Single black hole at 48^3 and 64^3, box [-8M, 8M], to t = 10M | measured convergence order of the H constraint outside r = 2M is at least 2 (puncture codes do not reach the full 4 near the puncture) | FR6, NFR2 |
 | AC10 | Stop on failure: a run made to blow up (very large time step) | all processes stop at the same step, exit code non-zero | FR9 |
 | AC11 | Timing sweep on laptop A: serial, then 1x1, 1x2, 1x4, 1x8, 2x4, 4x2, 2x6 on 64^3 | S(p), E(p) and the compute and communication split are written to a CSV file | NFR4 |
 | AC12 | Clean build on laptop A with `-Wall -Wextra` | no warnings | NFR3, NFR5 |
 
-AC8 and AC9 are the long runs, about 40 minutes each at 1 x 8 on laptop A.
+AC8 is the long run, about 8 minutes at 1 x 8 on laptop A; AC9 takes about 3 minutes.
+
+Change in v1.1 (during implementation): AC8 and AC9 first used the box [-16M, 16M]. That grid (dx about 0.5M) turned out too coarse to resolve the black hole, so the box was halved (design.md, section 6.1).
 
 ## 6. Constraints and assumptions
 
