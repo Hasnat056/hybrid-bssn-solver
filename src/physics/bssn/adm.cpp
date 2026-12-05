@@ -1,6 +1,7 @@
 #include "physics/bssn/adm.h"
 
 #include <cmath>
+#include <limits>
 
 #include "physics/bssn/generated/bssn_kernels.h"
 
@@ -9,6 +10,14 @@ namespace bssn {
 void adm_to_bssn(const double g[3][3], const double K[3][3], double alpha, const double beta[3], double* u) {
   double det = g[0][0] * (g[1][1] * g[2][2] - g[1][2] * g[2][1]) - g[0][1] * (g[1][0] * g[2][2] - g[1][2] * g[2][0]) +
                g[0][2] * (g[1][0] * g[2][1] - g[1][1] * g[2][0]);
+  if (!(det > 0) || !std::isfinite(det)) {
+    // Same guard as enforce_algebraic (H1): a non-positive determinant
+    // would make the inverse metric and chi infinite or sign-flipped.
+    // Poison the whole point to NaN instead, so the run stops on NaN/Inf
+    // at the first diagnostics rather than evolving a broken metric.
+    for (int v = 0; v < NV; ++v) u[v] = std::numeric_limits<double>::quiet_NaN();
+    return;
+  }
   double gu[3][3];
   gu[0][0] = (g[1][1] * g[2][2] - g[1][2] * g[2][1]) / det;
   gu[0][1] = gu[1][0] = (g[0][2] * g[2][1] - g[0][1] * g[2][2]) / det;

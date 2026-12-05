@@ -4,11 +4,14 @@ CSC 440 Parallel and Distributed Computing, semester project.
 A solver for Einstein's equations in the BSSN form, with 4th-order finite
 differences and RK4 time stepping. MPI splits the grid between processes, and
 OpenMP threads share each block. The method is explained in
-`../BSSN_Solver_Background_and_Approach.html`.
+`../BSSN_Solver_Background_and_Approach.html` (note: that file is not in
+this repository, so the citation cannot be followed from the repo as it stands).
 
 **Current state (end of iteration 1):** tier 1 (gauge wave, robust stability)
 and tier 2 (a single black hole) work on one PC. Running across the three
-laptops and tier 3 (head-on collision) come next. The planning documents are
+laptops comes next; the tier 3 head-on collision run itself (params,
+movies, horizon estimate) is already implemented — see "Two black holes,
+head-on" below — with only Psi4 extraction still to come. The planning documents are
 in `docs/`:
 
 | File | Contents |

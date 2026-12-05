@@ -25,6 +25,16 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   double lo3[3], hi3[3];
   bool periodic[3];
   for (int d = 0; d < 3; ++d) {
+    // A fractional n used to be silently truncated (n = 32.5 -> 32).
+    if (!std::isfinite(nlist[d]) || std::floor(nlist[d]) != nlist[d] || nlist[d] < 1)
+      par::abort("n must be a whole number >= 1 in every direction, got " + std::to_string(nlist[d]));
+    if (!std::isfinite(fdims[d]) || std::floor(fdims[d]) != fdims[d] || fdims[d] < 0)
+      par::abort("dims must be a whole number >= 0 in every direction, got " + std::to_string(fdims[d]));
+    if (per[d] != 0 && per[d] != 1)
+      par::abort("periodic must be 0 or 1 in every direction, got " + std::to_string(per[d]));
+    if (!std::isfinite(lo[d]) || !std::isfinite(hi[d]) || !(lo[d] < hi[d]))
+      par::abort("lower must be below upper in every direction (lower = " + std::to_string(lo[d]) +
+                 ", upper = " + std::to_string(hi[d]) + ")");
     gn[d] = static_cast<int>(nlist[d]);
     forced[d] = static_cast<int>(fdims[d]);
     lo3[d] = lo[d];
@@ -36,6 +46,55 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   if (pname == "wave") phys_ = make_wave(prm_);
   else if (pname == "bssn") phys_ = make_bssn(prm_);
   else par::abort("unknown physics: " + pname);
+
+  // ---- Parameter validation (P0) ----
+  // The old code trusted the parameter file completely: cfl = 0 made dt = 0
+  // and nsteps overflow to INT_MIN, so a run did no work and still exited 0;
+  // diag_every = 0 divided by zero on the first step (SIGFPE). Every bad
+  // value below now aborts here, naming the value, before any work is done.
+  {
+    const double cfl = prm_.num("cfl", 0.25);
+    if (!std::isfinite(cfl) || !(cfl > 0))
+      par::abort("cfl must be > 0, got " + std::to_string(cfl));
+    if (prm_.has("t_end")) {
+      const double t_end = prm_.num("t_end", 1.0);
+      if (!std::isfinite(t_end) || !(t_end > 0))
+        par::abort("t_end must be > 0, got " + std::to_string(t_end));
+    }
+    if (prm_.has("steps") && prm_.integer("steps", 0) <= 0)
+      par::abort("steps must be > 0, got " + std::to_string(prm_.integer("steps", 0)));
+    if (pname == "bssn") {
+      const double gw_amp = prm_.num("gw_amp", 0.01);
+      if (!std::isfinite(gw_amp) || std::fabs(gw_amp) >= 1)
+        par::abort("gw_amp must satisfy |gw_amp| < 1 (at |gw_amp| >= 1 the gauge-wave H crosses zero), got " +
+                   std::to_string(gw_amp));
+      if (!std::isfinite(prm_.num("gw_d", 1.0)) || !(prm_.num("gw_d", 1.0) > 0))
+        par::abort("gw_d must be > 0, got " + std::to_string(prm_.num("gw_d", 1.0)));
+      for (double m : prm_.list("bh_mass", {1.0}))
+        if (!std::isfinite(m) || !(m > 0))
+          par::abort("bh_mass must be > 0, got " + std::to_string(m));
+      const double chi_floor = prm_.num("chi_floor", 1e-6);
+      if (!std::isfinite(chi_floor) || !(chi_floor > 0))
+        par::abort("chi_floor must be > 0, got " + std::to_string(chi_floor));
+      const double r_mask = prm_.num("r_mask", 2.0);
+      if (!std::isfinite(r_mask) || r_mask < 0)
+        par::abort("r_mask must be >= 0, got " + std::to_string(r_mask));
+      const double eta = prm_.num("eta", 2.0);
+      if (!std::isfinite(eta) || eta < 0) par::abort("eta must be >= 0, got " + std::to_string(eta));
+      const double ko_sigma = prm_.num("ko_sigma", 0.0);
+      if (!std::isfinite(ko_sigma) || ko_sigma < 0)
+        par::abort("ko_sigma must be >= 0, got " + std::to_string(ko_sigma));
+      // Sommerfeld divides by the distance r from the origin (H2): if an
+      // outer face lies in a plane through the origin, the corner point on
+      // that face is at r = 0. Reject that box here instead of producing
+      // NaN on the first step. (Periodic directions have no outer face.)
+      for (int d = 0; d < 3; ++d)
+        if (!periodic[d] && (lo3[d] == 0.0 || hi3[d] == 0.0))
+          par::abort("the box must not put the origin on an outer face (direction " + std::to_string(d) +
+                     ": lower = " + std::to_string(lo3[d]) + ", upper = " + std::to_string(hi3[d]) +
+                     "); the Sommerfeld condition divides by r, which is 0 there");
+    }
+  }
 
   dc_ = make_decomp(gn, periodic, forced);
   b_ = make_block(dc_, gn, lo3, hi3);
@@ -52,15 +111,27 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   // Time step from the CFL rule. Run length: `steps` if given (handy for
   // timing runs), otherwise t_end, with dt adjusted to end exactly there.
   const double dxmin = std::fmin(b_.dx[0], std::fmin(b_.dx[1], b_.dx[2]));
-  dt_ = prm_.num("cfl", 0.25) * dxmin;
+  const double cfl = prm_.num("cfl", 0.25);  // already validated > 0 above
+  if (cfl > 1) log_->line("warning: cfl = " + std::to_string(cfl) + " > 1; the BSSN characteristic speeds exceed 1, so this is likely unstable");
+  dt_ = cfl * dxmin;
   nsteps_ = prm_.integer("steps", 0);
   if (!prm_.has("steps") && prm_.has("t_end")) {
     const double t_end = prm_.num("t_end", 1.0);
     nsteps_ = static_cast<int>(std::ceil(t_end / dt_ - 1e-9));
     dt_ = t_end / nsteps_;
   }
+  // Belt and braces against the old silent-garbage failure (C2): a
+  // non-positive or non-finite step count must never reach the loop.
+  if (!std::isfinite(dt_) || !(dt_ > 0) || nsteps_ <= 0)
+    par::abort("invalid time stepping: dt = " + std::to_string(dt_) + ", steps = " + std::to_string(nsteps_));
   diag_every_ = prm_.integer("diag_every", 10);
+  if (diag_every_ <= 0)
+    par::abort("diag_every must be > 0, got " + std::to_string(diag_every_));
+  if (diag_every_ > nsteps_)
+    log_->line("warning: diag_every = " + std::to_string(diag_every_) + " > steps = " + std::to_string(nsteps_) +
+               "; diagnostics (and the NaN check) will run only at the final step");
   out_every_ = prm_.integer("out_every", 0);  // 0: final state only
+  if (out_every_ < 0) par::abort("out_every must be >= 0, got " + std::to_string(out_every_));
   write_fields_ = prm_.integer("write_fields", 1) != 0;
   // out_vars = alpha chi ...: save only these variables (default: all).
   // out_single = 1: save them as floats. Both are for movies of big grids.

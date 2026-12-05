@@ -59,12 +59,23 @@ class Bssn : public Physics {
     gauge_.eta = p.num("eta", 2.0);
     sigma_ = p.num("ko_sigma", 0.0);
     chi_floor_ = p.num("chi_floor", 1e-6);
+    // Defence in depth for the Simulation validation: BSSN can also be
+    // built on its own (unit tests, other drivers), so reject the same
+    // bad values here rather than trusting the caller.
+    if (!std::isfinite(gauge_.eta) || gauge_.eta < 0)
+      par::abort("eta must be >= 0, got " + std::to_string(gauge_.eta));
+    if (!std::isfinite(sigma_) || sigma_ < 0)
+      par::abort("ko_sigma must be >= 0, got " + std::to_string(sigma_));
+    if (!std::isfinite(chi_floor_) || !(chi_floor_ > 0))
+      par::abort("chi_floor must be > 0, got " + std::to_string(chi_floor_));
     gw_ = read_gauge_wave(p);
     noise_amp_ = p.num("noise_amp", 1e-10);
     seed_ = static_cast<uint64_t>(p.integer("seed", 1));
     pulse_ = read_pulse(p);
     if (test_ == "puncture") bh_ = read_punctures(p);
     r_mask_ = p.num("r_mask", 2.0);
+    if (!std::isfinite(r_mask_) || r_mask_ < 0)
+      par::abort("r_mask must be >= 0, got " + std::to_string(r_mask_));
   }
 
   std::string name() const override { return "bssn"; }
@@ -77,6 +88,32 @@ class Bssn : public Physics {
   // ---- setup
 
   void initial_data(const Block& b, Fields& f) override {
+    if (test_ == "puncture") {
+      // FR6.3, now enforced (C3): no grid point may sit on (or almost on)
+      // a puncture, where psi is infinite and chi = alpha = 0. With an odd
+      // number of points the puncture lands exactly on a grid point and
+      // the run goes NaN within a few steps, while the step-0 norms look
+      // fine because that point is inside the masked sphere. Each rank
+      // checks its own owned points; the offending rank aborts for all.
+      const double dxmin = std::fmin(b.dx[0], std::fmin(b.dx[1], b.dx[2]));
+      const double thresh = 0.5 * dxmin;
+      for (int k = NG; k < NG + b.n[2]; ++k)
+        for (int j = NG; j < NG + b.n[1]; ++j)
+          for (int i = NG; i < NG + b.n[0]; ++i) {
+            const double x = b.x(0, i), y = b.x(1, j), z = b.x(2, k);
+            for (size_t a = 0; a < bh_.pos.size(); ++a) {
+              const double dx = x - bh_.pos[a][0], dy = y - bh_.pos[a][1], dz = z - bh_.pos[a][2];
+              const double r = std::sqrt(dx * dx + dy * dy + dz * dz);
+              if (r < thresh)
+                par::abort("grid point (" + std::to_string(x) + ", " + std::to_string(y) + ", " +
+                           std::to_string(z) + ") is " + std::to_string(r) + " from puncture " +
+                           std::to_string(a) + " at (" + std::to_string(bh_.pos[a][0]) + ", " +
+                           std::to_string(bh_.pos[a][1]) + ", " + std::to_string(bh_.pos[a][2]) +
+                           "), closer than 0.5*dx = " + std::to_string(thresh) +
+                           "; use an even number of points (or move the puncture off the grid)");
+            }
+          }
+    }
     for_owned(b, [&](int i, int j, int k) {
       double u[NV];
       const double x = b.x(0, i), y = b.x(1, j), z = b.x(2, k);
