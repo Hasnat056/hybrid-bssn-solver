@@ -25,6 +25,12 @@ periodic     = 0 0 0
 cfl          = 0.25
 t_end        = 30
 diag_every   = 10
+# Psi4 extraction (iteration 3): spheres about the origin at r = 4, 5, 6 M.
+# The box is [-8, 8]^3, so these are near-zone radii, not the wave zone;
+# quote them as extraction radii, not asymptotic waveforms. Off by
+# default in every other parameter file.
+psi4_enable  = 1
+psi4_radii   = 4 5 6
 out_every    = 10
 out_vars     = alpha beta1 beta2 chi gt11 gt12 gt13 gt22 gt23 gt33 At11 At12 At13 At22 At23 At33 trK
 out_single   = 1

@@ -25,6 +25,7 @@
 #include "physics/bssn/initial_data/pulse.h"
 #include "physics/bssn/initial_data/puncture.h"
 #include "physics/bssn/point_derivs.h"
+#include "physics/bssn/psi4.h"
 #include "physics/bssn/sommerfeld.h"
 #include "physics/physics.h"
 
@@ -76,6 +77,9 @@ class Bssn : public Physics {
     r_mask_ = p.num("r_mask", 2.0);
     if (!std::isfinite(r_mask_) || r_mask_ < 0)
       par::abort("r_mask must be >= 0, got " + std::to_string(r_mask_));
+    // Psi4 extraction (iteration 3): off by default, so existing runs
+    // are bit-identical; enabled in params/head_on.par.
+    psi4_ = Psi4Extractor(read_psi4(p));
   }
 
   std::string name() const override { return "bssn"; }
@@ -234,6 +238,15 @@ class Bssn : public Physics {
     return out;
   }
 
+  // ---- Psi4 extraction
+
+  std::vector<std::string> psi4_names() const override {
+    return psi4_.enabled() ? psi4_.column_names() : std::vector<std::string>{};
+  }
+  std::vector<double> psi4_values(const Block& b, const Fields& f, double) const override {
+    return psi4_.enabled() ? psi4_.extract(b, f) : std::vector<double>{};
+  }
+
   // ---- tracked points (punctures)
 
   std::vector<Point> tracked_start() const override {
@@ -268,6 +281,7 @@ class Bssn : public Physics {
 
   std::string test_;
   GaugeParams gauge_{};
+  Psi4Extractor psi4_{Psi4Config{}};
   double sigma_ = 0, chi_floor_ = 1e-6;
   GaugeWave gw_;
   double noise_amp_ = 0;

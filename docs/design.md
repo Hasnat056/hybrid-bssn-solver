@@ -291,6 +291,10 @@ All parameters, with defaults. "New" means added in iteration 1.
 | `bh_mass` (new) | `1.0` | list, one mass per puncture |
 | `bh_pos` (new) | `0 0 0` | list, 3 numbers per puncture |
 | `r_mask` (new) | `2.0` | radius left out of the constraint norms around each puncture |
+| `psi4_enable` (new) | `0` | 1 turns on Psi4 extraction at every diagnostic step, writing `psi4.csv` |
+| `psi4_centre` (new) | `0 0 0` | centre of the extraction spheres |
+| `psi4_radii` (new) | `5.0` | extraction radii, one per sphere; each must fit inside the box with 4 dx to spare |
+| `psi4_lmax` (new) | `2` | only l = 2 is implemented (modes m = -2..2) |
 
 Two new parameter files: `params/single_puncture.par` (64^3, box ±8, `periodic = 0 0 0`, `lapse = 1+log`, `shift = gammadriver`, `eta = 2`, `ko_sigma = 0.1`, `t_end = 50`) and `params/outer_pulse.par` (for AC7).
 
@@ -361,5 +365,5 @@ The design already leaves room for these:
 
 - **Weighted decomposition (iteration 2):** `make_block` takes per-rank sizes instead of an even split. Only `decomp.cpp` changes.
 - **Faster kernel (iteration 2):** changes stay inside `physics/bssn/bssn.cpp`, `point_derivs.*` and the code generator.
-- **Two punctures (iteration 3):** these need only parameter changes, since `puncture.*` and the tracker already handle a list. (Note, 2026-12-05: this is already implemented — `params/head_on.par`, `scripts/horizon.py`, `scripts/render.py`/`render_stream.py` and the README collision results exist; only Psi4 extraction below is still outstanding for tier 3.)
-- **Psi4 extraction (iteration 3):** a new `physics/bssn/psi4.*`. It reports its values through `probe` or `norms`.
+- **Two punctures (iteration 3):** these need only parameter changes, since `puncture.*` and the tracker already handle a list. (Note, 2026-12-05: this is already implemented — `params/head_on.par`, `scripts/horizon.py`, `scripts/render.py`/`render_stream.py` and the README collision results exist.)
+- **Psi4 extraction (iteration 3):** a new `physics/bssn/psi4.*`. (Done, 2026-12-05: `src/physics/bssn/psi4.*` computes Psi4 = (E_ij - i B_ij) conj(m)^i conj(m)^j from the ADM variables reconstructed from BSSN, projects it onto spin-weight -2 harmonics (l = 2) on spheres about `psi4_centre`, and writes `psi4.csv` at every diagnostic step via `src/output/psi4_file.*`; `scripts/plot_psi4.py` plots the modes and an approximate strain from double time integration. Enabled in `params/head_on.par` with radii 4, 5, 6 M. It is wired through a `psi4_names()` / `psi4_values()` extension of the Physics interface, not through `probe` or `norms`, because the extraction spheres are not tracked points and a NaN in Psi4 must not stop the run. Not yet verified: the null tests, the plane-wave sign check in the unit tests, and the head-on waveform have not been run — see the Psi4 report.)

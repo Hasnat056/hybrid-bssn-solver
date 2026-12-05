@@ -28,11 +28,11 @@ set(SOLVER_SOURCES
   src/core/par.cpp src/core/params.cpp
   src/mesh/grid.cpp src/mesh/decomp.cpp src/mesh/halo.cpp src/mesh/boundary.cpp
   src/time/rk4.cpp
-  src/output/norms.cpp src/output/fields_io.cpp src/output/run_log.cpp
+  src/output/norms.cpp src/output/fields_io.cpp src/output/run_log.cpp src/output/psi4_file.cpp
   src/driver/simulation.cpp src/driver/tracker.cpp
   src/physics/wave/wave.cpp
   src/physics/bssn/bssn.cpp src/physics/bssn/point_derivs.cpp src/physics/bssn/algebraic.cpp
-  src/physics/bssn/adm.cpp src/physics/bssn/sommerfeld.cpp
+  src/physics/bssn/adm.cpp src/physics/bssn/sommerfeld.cpp src/physics/bssn/psi4.cpp
   src/physics/bssn/initial_data/gauge_wave.cpp src/physics/bssn/initial_data/flat_noise.cpp
   src/physics/bssn/initial_data/puncture.cpp src/physics/bssn/initial_data/pulse.cpp)
 

@@ -16,6 +16,7 @@
 #include "mesh/decomp.h"
 #include "mesh/halo.h"
 #include "output/norms.h"
+#include "output/psi4_file.h"
 #include "output/run_log.h"
 #include "physics/physics.h"
 #include "time/rk4.h"
@@ -44,6 +45,7 @@ class Simulation {
   std::unique_ptr<RunLog> log_;
   std::unique_ptr<Tracker> tracker_;
   std::unique_ptr<NormsFile> norms_;
+  std::unique_ptr<Psi4File> psi4_;  // null when the physics has no Psi4
 
   double dt_ = 0;
   int nsteps_ = 0, diag_every_ = 10, out_every_ = 0;

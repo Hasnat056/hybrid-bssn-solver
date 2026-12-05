@@ -66,6 +66,14 @@ class Physics {
   virtual std::vector<NormEntry> norms(const Block& b, const Fields& u, double t,
                                        const std::vector<Point>& tracked) = 0;
 
+  // ---- Psi4 extraction (BSSN only). None by default.
+  // Names of the Psi4 columns (psi4.csv), in order; empty if disabled.
+  virtual std::vector<std::string> psi4_names() const { return {}; }
+  // This rank's partial sums of the Psi4 modes at time t, in psi4_names()
+  // order (2 values per radius/mode: Re, Im). Ghosts of u are filled.
+  // The driver sums them over ranks and rank 0 writes psi4.csv.
+  virtual std::vector<double> psi4_values(const Block&, const Fields&, double) const { return {}; }
+
   // ---- tracked points (punctures). None by default.
   virtual std::vector<Point> tracked_start() const { return {}; }
   // Names of the values probe() returns. The first 3 are the velocity

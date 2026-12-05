@@ -14,6 +14,8 @@
 #include "physics/bssn/adm.h"
 #include "physics/bssn/generated/bssn_kernels.h"
 #include "physics/bssn/initial_data/puncture.h"
+#include "physics/bssn/point_derivs.h"
+#include "physics/bssn/psi4.h"
 #include "physics/fd.h"
 
 static int failures = 0;
@@ -231,6 +233,98 @@ static void test_puncture_point() {
   check(u[i_gt11] == 1 && u[i_gt12] == 0 && u[i_trK] == 0 && u[i_beta1] == 0, T, "other variables");
 }
 
+// ---- Psi4 extraction ----------------------------------------------------
+// The sign/factor convention (psi4.h) is checked on a linearised plane
+// wave travelling in +x: h_yy = -h_zz = H_+(t-x), h_yz = H_x(t-x) must
+// give Psi4 = d^2H_+/dt^2 - i d^2H_x/dt^2 at the evaluation point. The
+// field is built on a grid with adm_to_bssn and the derivatives come
+// from point_derivs, exactly as the extractor does in a run.
+static void test_psi4() {
+  using namespace bssn;
+  const char* T = "psi4";
+  const double centre[3] = {0, 0, 0};
+
+  // Flat space: Psi4 = 0 exactly.
+  {
+    double u[NV] = {0}, d1[3 * NV] = {0}, d2[6 * N_D2] = {0};
+    const double flat[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, zero[3][3] = {{0}}, beta[3] = {0, 0, 0};
+    adm_to_bssn(flat, zero, 1.0, beta, u);
+    const double x[3] = {5, 0, 0};
+    const auto v = psi4_at_point(u, d1, d2, x, centre);
+    check(v.real() == 0 && v.imag() == 0, T, "flat space Psi4 != 0");
+  }
+
+  // Tetrad orthonormality with respect to a non-flat metric.
+  {
+    const double g[3][3] = {{2.0, 0.3, 0.1}, {0.3, 1.5, -0.2}, {0.1, -0.2, 1.2}};
+    const double x[3] = {1.0, 2.0, 0.5};
+    double er[3], et[3], ep[3], mre[3], mim[3];
+    null_tetrad(g, x, centre, er, et, ep, mre, mim);
+    auto ip = [&](const double* a, const double* b) {
+      double s = 0;
+      for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) s += g[i][j] * a[i] * b[j];
+      return s;
+    };
+    check(close(ip(er, er), 1, 1e-14) && close(ip(et, et), 1, 1e-14) && close(ip(ep, ep), 1, 1e-14), T,
+          "tetrad vectors not unit wrt gamma");
+    check(std::fabs(ip(er, et)) < 1e-14 && std::fabs(ip(er, ep)) < 1e-14 && std::fabs(ip(et, ep)) < 1e-14, T,
+          "tetrad vectors not orthogonal wrt gamma");
+    // gamma(m, conj(m)) = 1, gamma(m, m) = 0.
+    double mm_re = ip(mre, mre) - ip(mim, mim), mm_im = ip(mre, mim) + ip(mim, mre);
+    check(close(ip(mre, mre) + ip(mim, mim), 1, 1e-14), T, "gamma(m, conj(m)) != 1");
+    check(std::fabs(mm_re) < 1e-14 && std::fabs(mm_im) < 1e-14, T, "gamma(m, m) != 0");
+  }
+
+  // Mode list and column names.
+  {
+    check(psi4_modes(2).size() == 5, T, "l = 2 must have 5 modes");
+    Psi4Config cfg;
+    cfg.radii = {4.0, 5.0};
+    check(psi4_column_names(cfg).size() == 20, T, "2 radii x 5 modes x (re, im) must be 20 columns");
+    check(psi4_column_names(cfg)[4] == "psi4_r4.00_l2m0_re", T, "column name format");
+  }
+
+  // Linearised plane wave, amplitude 1e-3 (nonlinear corrections ~1e-6).
+  {
+    const double A = 1e-3;
+    Block b = serial_block(24, -1.5, 1.5);
+    Fields f(NV, b.npts);
+    const double beta[3] = {0, 0, 0};
+    for (int k = 0; k < b.s[2]; ++k)
+      for (int j = 0; j < b.s[1]; ++j)
+        for (int i = 0; i < b.s[0]; ++i) {
+          const double x = b.x(0, i), y = b.x(1, j), z = b.x(2, k);
+          const double uu = -x;  // u = t - x at t = 0
+          const double hp = A * std::cos(uu), hx = A * std::cos(uu);
+          const double g[3][3] = {{1, 0, 0}, {0, 1 + hp, hx}, {0, hx, 1 - hp}};
+          // K_ij = -1/2 d_t gamma_ij, d_t H = -A sin(u) = A sin(x).
+          const double s = A * std::sin(x);
+          const double K[3][3] = {{0, 0, 0}, {0, -0.5 * s, -0.5 * s}, {0, -0.5 * s, 0.5 * s}};
+          double uarr[NV];
+          adm_to_bssn(g, K, 1.0, beta, uarr);
+          const size_t p = b.idx(i, j, k);
+          for (int v = 0; v < NV; ++v) f.var(v)[p] = uarr[v];
+          (void)y;
+          (void)z;
+        }
+    // Evaluation point (1, 0, 0): a grid point, u = -1. Stored indices
+    // are global index + NG: x = 1 is global 20, y = z = 0 are global 12.
+    const int ii = 23, jj = 15, kk = 15;  // x = 1, y = 0, z = 0
+    const fd::idx_t p = b.idx(ii, jj, kk);
+    const Stencil st(b, 0.0);
+    double uarr[NV], d1[3 * NV], d2[6 * N_D2];
+    values_and_d1(f, p, st, uarr, d1);
+    second_derivs(f, p, st, d2);
+    const double x[3] = {1.0, 0.0, 0.0};
+    const auto v = psi4_at_point(uarr, d1, d2, x, centre);
+    // d^2H/dt^2 = -A cos(u) at u = -1, for both H_+ and H_x.
+    const double expect = -A * std::cos(-1.0);
+    check(close(v.real(), expect, 0.05), T, "plane wave Re Psi4 != d^2H_+/dt^2");
+    check(close(v.imag(), -expect, 0.05), T, "plane wave Im Psi4 != -d^2H_x/dt^2");
+  }
+}
+
 int main() {
   test_fd_exact();
   test_fd_order();
@@ -240,6 +334,7 @@ int main() {
   test_owns_point();
   test_adm();
   test_puncture_point();
+  test_psi4();
   if (failures == 0) std::printf("all unit tests passed\n");
   return failures == 0 ? 0 : 1;
 }
