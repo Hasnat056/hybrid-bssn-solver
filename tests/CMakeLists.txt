@@ -8,6 +8,8 @@ add_executable(unit_tests unit_tests.cpp
   ${PROJECT_SOURCE_DIR}/src/mesh/grid.cpp ${PROJECT_SOURCE_DIR}/src/mesh/decomp.cpp
   ${PROJECT_SOURCE_DIR}/src/mesh/boundary.cpp
   ${PROJECT_SOURCE_DIR}/src/physics/bssn/adm.cpp
+  ${PROJECT_SOURCE_DIR}/src/physics/bssn/point_derivs.cpp
+  ${PROJECT_SOURCE_DIR}/src/physics/bssn/psi4.cpp
   ${PROJECT_SOURCE_DIR}/src/physics/bssn/initial_data/puncture.cpp)
 target_include_directories(unit_tests PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(unit_tests PRIVATE NO_MPI)

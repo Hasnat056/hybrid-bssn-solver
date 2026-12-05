@@ -124,6 +124,13 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   log_ = std::make_unique<RunLog>(out_dir_);
   tracker_ = std::make_unique<Tracker>(*phys_);
   norms_ = std::make_unique<NormsFile>(out_dir_, tracker_->column_names());
+  // Psi4 extraction (iteration 3): the physics decides whether it is
+  // enabled; when it is, psi4.csv is written at every diagnostic step.
+  if (!phys_->psi4_names().empty()) {
+    psi4_ = std::make_unique<Psi4File>(out_dir_, phys_->psi4_names());
+    log_->line("psi4 extraction enabled: " + std::to_string(phys_->psi4_names().size() / 2) +
+               " radius/mode pairs");
+  }
 
   // Time step from the CFL rule. Run length: `steps` if given (handy for
   // timing runs), otherwise t_end, with dt adjusted to end exactly there.
@@ -212,8 +219,22 @@ bool Simulation::diagnostics(int step, double t) {
   fill_ghosts(u_);  // derivative-based diagnostics need the ghosts of the current state
   if (step == 0 && !tracker_->empty()) tracker_->update(*phys_, b_, u_, 0.0);  // first measurement
   const bool ok = norms_->record(step, t, phys_->norms(b_, u_, t, tracker_->positions()), tracker_->column_values());
+  if (psi4_) {
+    // Ghosts of u_ are already filled above, which Psi4 needs for its
+    // derivatives and its interpolation. A NaN in Psi4 does not stop
+    // the run (see psi4_file.h); only the norms decide that.
+    std::vector<double> pv = phys_->psi4_values(b_, u_, t);
+    psi4_->record(step, t, pv);
+    double worst = 0;
+    for (size_t q = 0; q + 1 < pv.size(); q += 2)
+      worst = std::fmax(worst, std::hypot(pv[q], pv[q + 1]));
+    char buf[64];
+    std::snprintf(buf, sizeof buf, " psi4_max=%.3e", worst);
+    log_->line(norms_->last_line() + buf);
+  } else {
+    log_->line(norms_->last_line());
+  }
   t_diag_.stop();
-  log_->line(norms_->last_line());
   return ok;
 }
 

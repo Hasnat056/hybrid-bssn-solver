@@ -11,7 +11,10 @@ this repository, so the citation cannot be followed from the repo as it stands).
 and tier 2 (a single black hole) work on one PC. Running across the three
 laptops comes next; the tier 3 head-on collision run itself (params,
 movies, horizon estimate) is already implemented — see "Two black holes,
-head-on" below — with only Psi4 extraction still to come. The planning documents are
+head-on" below — and Psi4 gravitational-wave extraction is implemented
+too (see "Gravitational waves (Psi4)" below). The Psi4 code has not been
+verified yet: the null tests, the plane-wave sign check and the head-on
+waveform still need to be run. The planning documents are
 in `docs/`:
 
 | File | Contents |
@@ -109,7 +112,7 @@ ctest --test-dir build -L fast                  # without the slow robust stabil
 
 | Test | What it checks |
 |---|---|
-| `unit` | stencils exact on polynomials, block sizes, ADM to BSSN, outer ghosts, interpolation, puncture values |
+| `unit` | stencils exact on polynomials, block sizes, ADM to BSSN, outer ghosts, interpolation, puncture values, Psi4 (flat-space null, tetrad orthonormality, linearised plane wave) |
 | `wave_convergence` | wave equation error drops about 16x per halving of dx (4th order) |
 | `parallel_match` | serial and parallel (1x1, 2x2, 4x2, 3x2) give identical fields: wave, gauge wave, noisy flat space, black hole |
 | `gauge_wave_convergence` | 1D gauge wave error and Hamiltonian constraint converge at 4th order |
@@ -125,6 +128,7 @@ Helper scripts:
 - `scripts/plot_norms.py RUN --cols H_L2`: plot of norms against time (`--linear` for values like `p0_alpha`).
 - `scripts/animate.py RUN --mode line|slice --var alpha --out x.mp4`: animation of a run saved with `out_every > 0`.
 - `scripts/render_stream.py RUN FRAMES [--delete]`: 3D and slice movies drawn while the run is going (uses `render3d.py`, `render.py`, `horizon.py`).
+- `scripts/plot_psi4.py RUN [--mode 2,0] [--radii 4 5 6] [--out psi4.png]`: Psi4 modes from `psi4.csv`, plus an approximate strain from double time integration (see the script header for what "approximate" means).
 - `scripts/run_single_pc.sh`: timing sweep on the black hole; `scripts/speedup.py` turns it into S(p) and E(p).
 
 ### Demo animations
@@ -148,6 +152,38 @@ python scripts/render_stream.py runs/head_on runs/visuals/head_on_frames --delet
 ```
 
 This writes three movies next to the frame folder: `shells` (3D surfaces of the lapse with the apparent horizons in black), `sheet` (the lapse on the middle plane as a height map) and `slice` (lapse and shift on the middle plane with the puncture tracks). The horizon finder (`scripts/horizon.py`) looks for the outermost level of chi where the expansion of the surface is zero and splits it into one piece per hole. The two horizons give masses of about 0.53 to 0.56 each before the merger, a common horizon appears near t = 11 M with mass about 0.97 to 0.99, and the punctures meet at about t = 20 to 25 M. After that the mass drifts down to about 0.86 by t = 28 M, which is numerical error from the small box and the coarse grid.
+
+### Gravitational waves (Psi4)
+
+The movies show the horizons merging, but not the signal a detector
+would measure. That is what Psi4 extraction adds. At every diagnostic
+step the solver reconstructs the ADM metric and extrinsic curvature
+from the BSSN variables, builds the Weyl electric and magnetic parts,
+and evaluates Psi4 = (E_ij - i B_ij) conj(m)^i conj(m)^j on spheres
+about the origin, projected onto spin-weight -2 spherical harmonics
+(l = 2, m = -2..2). The result is written to `psi4.csv` in the run
+directory (columns `psi4_r<R>_l2m<m>_re/im`, one pair per radius and
+mode), and `scripts/plot_psi4.py` turns it into a waveform plot:
+
+```bash
+OMP_NUM_THREADS=8 mpirun -np 1 --bind-to none build/bssn_mpi params/head_on.par
+python scripts/plot_psi4.py runs/head_on --mode 2,0 --out runs/head_on/psi4.png
+```
+
+Extraction is off by default (`psi4_enable = 0`); it is enabled in
+`params/head_on.par` with radii 4, 5, 6 M. Two limits to keep in mind:
+the box is only [-8, 8]^3, so those radii are in the near zone, not
+the wave zone — quote them with their radius, not as an asymptotic
+waveform — and the strain panel in the plot is a double trapezoidal
+integration with linear detrending, labelled approximate: it shows
+the merger burst and ringdown shape, but for a publication-quality
+strain use fixed-frequency integration and check stability across
+radii. The implementation is in `src/physics/bssn/psi4.*` (formulas
+and convention in `psi4.h`), the output in `src/output/psi4_file.*`,
+and the parameters in `docs/design.md`, section 7. It has not been
+verified yet — the flat-space and gauge-wave null tests, the
+plane-wave sign check in the unit tests, and the head-on waveform
+still need to be run.
 
 ## Code layout
 
