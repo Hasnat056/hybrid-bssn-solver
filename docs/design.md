@@ -266,6 +266,7 @@ All parameters, with defaults. "New" means added in iteration 1.
 | `lower`, `upper` | `0 0 0`, `1 1 1` | box corners |
 | `periodic` (new) | `1 1 1` | 1 periodic, 0 outer boundary |
 | `dims` | `0 0 0` | process layout; 0 means automatic |
+| `rank_weights` | (none) | per-rank speed factors for a weighted decomposition, one positive number per rank in rank order, e.g. `rank_weights="1.9 1"`; absent means the equal split (see below) |
 | `cfl` | `0.25` | dt = cfl × smallest dx |
 | `t_end` or `steps` | (none) | run length; `steps` wins if both are given |
 | `diag_every` | `10` | steps between norms |
@@ -292,6 +293,42 @@ All parameters, with defaults. "New" means added in iteration 1.
 | `r_mask` (new) | `2.0` | radius left out of the constraint norms around each puncture |
 
 Two new parameter files: `params/single_puncture.par` (64^3, box ±8, `periodic = 0 0 0`, `lapse = 1+log`, `shift = gammadriver`, `eta = 2`, `ko_sigma = 0.1`, `t_end = 50`) and `params/outer_pulse.par` (for AC7).
+
+### 7.1 Weighted decomposition (`rank_weights`, P3 item 14)
+
+When the ranks run on machines of different speeds (e.g. an M2 laptop next
+to an older i5), the equal split leaves the fast rank idle at every halo
+exchange. `rank_weights` gives each rank a relative speed factor — one
+positive, finite number per rank, in rank order, in the parameter file or
+on the command line (`rank_weights="1.9 1"`). The numbers are relative
+speeds, not timings: measure them on the actual machines (a short
+single-rank timing run of the same case on each machine is enough) and do
+not hard-code one pair of laptops' ratio into the program. Only the ratio
+matters — `1.9 1` and `3.8 2` give the same split.
+
+The grid is Cartesian, so a direction is split into slabs, not per-rank
+blocks: a slab's share of the points in direction `d` is proportional to
+the summed speed of all ranks in that slab (every rank whose coordinate in
+direction `d` is the slab's). The rank for a coordinate triple comes from
+`MPI_Cart_rank`, so the code does not assume how coordinates map to ranks.
+A rank's block is the intersection of its three slabs, so its total
+points are the product of its slab shares — exactly its weight share when
+the split is one-dimensional (the common two-machine case: a 64-point
+direction with weights `1.9 1` splits 42/22), and an approximation to it
+for a 2D/3D split. Points are allocated by largest remainder (each slab
+gets `floor(ideal)` points, then the leftovers go one each to the largest
+fractional remainders, ties to the lower slab index, so the split is
+deterministic).
+
+Validation: the list must have exactly one value per rank, and every
+value must be finite and > 0, otherwise the run aborts naming the value.
+A slab that would get fewer than `NG` (3) points aborts instead of being
+silently clamped — a very slow rank cannot be given a block too thin for
+the ghost layer, and clamping it would take points from another rank
+without saying so. With no `rank_weights` the split is exactly the old
+equal split (base `N/p`, leftover points to the first ranks), so
+single-rank and unweighted runs are bit-identical to before. The chosen
+weights and this rank's block are written to the run log.
 
 ## 8. Error handling
 
