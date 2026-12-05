@@ -62,6 +62,22 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   diag_every_ = prm_.integer("diag_every", 10);
   out_every_ = prm_.integer("out_every", 0);  // 0: final state only
   write_fields_ = prm_.integer("write_fields", 1) != 0;
+  // out_vars = alpha chi ...: save only these variables (default: all).
+  // out_single = 1: save them as floats. Both are for movies of big grids.
+  {
+    const auto names = phys_->var_names();
+    std::string list = prm_.str("out_vars", ""), name;
+    for (size_t i = 0; i <= list.size(); ++i) {
+      if (i < list.size() && list[i] != ' ' && list[i] != ',') { name += list[i]; continue; }
+      if (name.empty()) continue;
+      int found = -1;
+      for (size_t v = 0; v < names.size(); ++v) if (names[v] == name) found = static_cast<int>(v);
+      if (found < 0) par::abort("out_vars: unknown variable " + name);
+      out_which_.push_back(found);
+      name.clear();
+    }
+  }
+  out_single_ = prm_.integer("out_single", 0) != 0;
 
   char buf[256];
   std::snprintf(buf, sizeof buf, "physics %s, %d ranks x %d threads", pname.c_str(), par::size(), par::num_threads());
@@ -108,7 +124,7 @@ bool Simulation::diagnostics(int step, double t) {
 void Simulation::output(int step, double t) {
   if (!write_fields_) return;
   t_io_.start();
-  write_fields(out_dir_, step, t, b_, u_, phys_->var_names());
+  write_fields(out_dir_, step, t, b_, u_, phys_->var_names(), out_which_, out_single_);
   t_io_.stop();
 }
 

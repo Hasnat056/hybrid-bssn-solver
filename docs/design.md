@@ -180,7 +180,7 @@ The layout is unchanged: one contiguous array per variable (structure of arrays)
 | `log.txt` | rank 0 | settings, layout, all parameters, one line per diagnostic step, timing summary |
 | `norms.csv` | rank 0 | `step, time`, then `<name>_L2, <name>_max` per norm, then one column per probe value per tracked point (`p0_x, p0_y, p0_z, p0_alpha, p0_chi`) |
 | `timings.csv` | rank 0 | one row per rank: `rank, ranks, threads, steps, loop_s, rhs_s, halo_s, halo_wait_s, halo_copy_s, bc_s, update_s, diag_s, io_s, bytes_sent, owned_points` (`bc_s` is new: outer ghost filling plus outer RHS) |
-| `fields_<step>_r<rank>.bin` | every rank | one line of JSON header (`step, time, rank, gn, off, n, lo, dx, vars`), then the raw doubles of the owned points, variable by variable, i fastest. Unchanged, so `scripts/fields.py` keeps working. |
+| `fields_<step>_r<rank>.bin` | every rank | one line of JSON header (`step, time, rank, gn, off, n, lo, dx, vars, dtype`), then the raw values of the owned points, variable by variable, i fastest. By default all variables as doubles (`dtype` f8); `out_vars` and `out_single` can save fewer variables as floats (f4). `scripts/fields.py` reads both. |
 
 ## 6. Numerical methods
 
@@ -269,6 +269,8 @@ All parameters, with defaults. "New" means added in iteration 1.
 | `diag_every` | `10` | steps between norms |
 | `out_every` | `0` | steps between field files (0 means final only) |
 | `write_fields` | `1` | 0 turns off field files |
+| `out_vars` | (all) | names of the variables to save, separated by spaces or commas; an unknown name stops the run |
+| `out_single` | `0` | 1 saves the field files as floats instead of doubles |
 | `out_dir` | `runs/out` | output folder |
 | **Wave** | | |
 | `wave_modes` | `1 1 1` | standing wave modes |

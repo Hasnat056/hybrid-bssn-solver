@@ -9,7 +9,7 @@ import numpy as np
 def read_rank_file(path):
     with open(path, "rb") as f:
         header = json.loads(f.readline())
-        data = np.frombuffer(f.read(), dtype=np.float64)
+        data = np.frombuffer(f.read(), dtype=np.dtype(header.get("dtype", "f8"))).astype(np.float64)
     nx, ny, nz = header["n"]
     data = data.reshape(len(header["vars"]), nz, ny, nx)
     return header, data
@@ -42,3 +42,37 @@ def load(run_dir, step=None):
         if np.isnan(a).any():
             raise ValueError(f"{run_dir}: variable {v} has missing points (missing rank files?)")
     return h0, out
+
+
+def punctures(run_dir):
+    """Tracked puncture positions from norms.csv: (times, xyz) with xyz of
+    shape [n_times, n_punctures, 3]. n_punctures is 0 if nothing was tracked."""
+    # invalid_raise=False skips a half-written last line while the solver is running
+    d = np.genfromtxt(os.path.join(run_dir, "norms.csv"), delimiter=",", names=True, invalid_raise=False)
+    q = 0
+    while f"p{q}_x" in d.dtype.names:
+        q += 1
+    xyz = np.stack([np.stack([d[f"p{a}_{c}"] for c in "xyz"], -1) for a in range(q)], 1) if q else np.zeros((len(d), 0, 3))
+    return d["time"], xyz
+
+
+def saved_steps(run_dir):
+    """Sorted list of the steps that have field files."""
+    files = glob.glob(os.path.join(run_dir, "fields_*_r0000.bin"))
+    return sorted(int(os.path.basename(f).split("_")[1]) for f in files)
+
+
+def read_params(run_dir):
+    """Reads the 'parameters:' block of log.txt into a dict of strings."""
+    p, inside = {}, False
+    with open(os.path.join(run_dir, "log.txt")) as f:
+        for line in f:
+            if line.startswith("parameters:"):
+                inside = True
+                continue
+            if inside:
+                if "=" not in line:
+                    break
+                k, v = line.split("=", 1)
+                p[k.strip()] = v.strip()
+    return p

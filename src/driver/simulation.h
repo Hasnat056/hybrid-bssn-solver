@@ -48,6 +48,8 @@ class Simulation {
   double dt_ = 0;
   int nsteps_ = 0, diag_every_ = 10, out_every_ = 0;
   bool write_fields_ = true;
+  std::vector<int> out_which_;  // variables to save (empty: all)
+  bool out_single_ = false;     // save as floats
   bool has_outer_ = false;  // this block touches an outer face of the grid
 
   double t_start_ = 0;

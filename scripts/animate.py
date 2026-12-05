@@ -15,8 +15,6 @@ Usage:
   python scripts/animate.py runs/single_puncture --mode slice --var alpha --out bh.mp4
 """
 import argparse
-import glob
-import json
 import os
 import sys
 
@@ -28,28 +26,7 @@ import numpy as np  # noqa: E402
 from matplotlib.animation import FFMpegWriter, FuncAnimation, PillowWriter  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(__file__))
-from fields import load  # noqa: E402
-
-
-def steps_in(run_dir):
-    files = glob.glob(os.path.join(run_dir, "fields_*_r0000.bin"))
-    return sorted(int(os.path.basename(f).split("_")[1]) for f in files)
-
-
-def read_params(run_dir):
-    """Reads the 'parameters:' block of log.txt into a dict of strings."""
-    p, inside = {}, False
-    with open(os.path.join(run_dir, "log.txt")) as f:
-        for line in f:
-            if line.startswith("parameters:"):
-                inside = True
-                continue
-            if inside:
-                if "=" not in line:
-                    break
-                k, v = line.split("=", 1)
-                p[k.strip()] = v.strip()
-    return p
+from fields import load, read_params, saved_steps  # noqa: E402
 
 
 def exact_alpha(x, t, prm):
@@ -69,7 +46,7 @@ def main():
     ap.add_argument("--slice-axis", choices=["x", "y", "z"], default="z")
     args = ap.parse_args()
 
-    steps = steps_in(args.run)
+    steps = saved_steps(args.run)
     if len(steps) < 2:
         sys.exit("need several saved steps: run with out_every > 0")
     prm = read_params(args.run)
