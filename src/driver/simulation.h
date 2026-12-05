@@ -15,6 +15,7 @@
 #include "driver/tracker.h"
 #include "mesh/decomp.h"
 #include "mesh/halo.h"
+#include "output/horizon_file.h"
 #include "output/norms.h"
 #include "output/psi4_file.h"
 #include "output/run_log.h"
@@ -45,7 +46,8 @@ class Simulation {
   std::unique_ptr<RunLog> log_;
   std::unique_ptr<Tracker> tracker_;
   std::unique_ptr<NormsFile> norms_;
-  std::unique_ptr<Psi4File> psi4_;  // null when the physics has no Psi4
+  std::unique_ptr<Psi4File> psi4_;        // null when the physics has no Psi4
+  std::unique_ptr<HorizonFile> horizon_;  // null when the horizon finder is off
 
   double dt_ = 0;
   int nsteps_ = 0, diag_every_ = 10, out_every_ = 0;

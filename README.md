@@ -129,6 +129,7 @@ Helper scripts:
 - `scripts/animate.py RUN --mode line|slice --var alpha --out x.mp4`: animation of a run saved with `out_every > 0`.
 - `scripts/render_stream.py RUN FRAMES [--delete]`: 3D and slice movies drawn while the run is going (uses `render3d.py`, `render.py`, `horizon.py`).
 - `scripts/plot_psi4.py RUN [--mode 2,0] [--radii 4 5 6] [--out psi4.png]`: Psi4 modes from `psi4.csv`, plus an approximate strain from double time integration (see the script header for what "approximate" means).
+- `scripts/plot_horizon.py RUN [--out horizon.png]`: irreducible mass and areal radius against time from `horizon.csv`, with error bands, and the common-horizon formation time.
 - `scripts/run_single_pc.sh`: timing sweep on the black hole; `scripts/speedup.py` turns it into S(p) and E(p).
 
 ### Demo animations
@@ -183,6 +184,44 @@ and convention in `psi4.h`), the output in `src/output/psi4_file.*`,
 and the parameters in `docs/design.md`, section 7. It has not been
 verified yet — the flat-space and gauge-wave null tests, the
 plane-wave sign check in the unit tests, and the head-on waveform
+still need to be run.
+
+### Apparent horizons (in code)
+
+The horizon used to be only a Python estimate from saved snapshots
+(`scripts/horizon.py`). The solver now finds it itself, at every
+diagnostic step, from the expansion Theta = D_i s^i - K + K_ij s^i s^j
+computed with the same 4th-order derivatives the RHS uses. It searches
+coordinate spheres about each tracked puncture and, globally, levels
+of chi (the surfaces that follow the holes through the merger), and
+writes `horizon.csv` with one row per found surface: coordinate and
+areal radius, area, irreducible mass M_irr = R/2, the Theta slope at
+the crossing, and three separate error components on the radius
+(interpolation, bin width, 4th- vs 2nd-order discretisation) with
+their quadrature sum and the propagated errors on R and M_irr:
+
+```bash
+OMP_NUM_THREADS=8 mpirun -np 1 --bind-to none build/bssn_mpi params/head_on.par
+python scripts/plot_horizon.py runs/head_on --out runs/head_on/horizon.png
+```
+
+The plot shows M_irr(t) and R(t) per surface with error bands, and
+marks when the common horizon ("chi" surface) first appears — the
+reference numbers from the Python finder are two horizons of ~0.53–0.56
+each before the merger and a common horizon near t = 11 M with mass
+~0.97–0.99. Two differences from the Python finder to know about: the
+in-code chi search averages Theta over each shell where the script
+takes the median (no points are masked — masking near a puncture
+would delete the shells where the crossing lives), and the chi surface
+is reported as one surface, not split into one piece per hole; per-piece
+masses are still a job for `scripts/horizon.py`. The finder is off by
+default (`horizon_enable = 0`); it is enabled in
+`params/single_puncture.par` and `params/head_on.par`. The
+implementation is in `src/physics/bssn/horizon.*` (formulas and error
+bars in `horizon.h`), the output in `src/output/horizon_file.*`, and
+the parameters in `docs/design.md`, section 7. It has not been
+verified yet — the unit tests are written but not run, and the
+single-puncture R = 2M check and the head-on common-horizon time
 still need to be run.
 
 ## Code layout

@@ -22,4 +22,5 @@ cfl          = 0.25
 t_end        = 50
 diag_every   = 10
 out_every    = 40
+horizon_enable = 1
 out_dir      = runs/single_puncture
