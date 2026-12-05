@@ -1,0 +1,31 @@
+# Tier 3: two equal black holes (m = 0.5 each, total M = 1) start at rest on
+# the x axis, 3 M apart, fall together and merge into one hole of mass about
+# M. Brill-Lindquist data with the moving puncture gauge, the same as tier 2.
+# Each hole has half the mass of the tier 2 hole, so the grid spacing is
+# halved too: dx = 16/127 M, about 0.126 M. The holes sit in the z = 0
+# plane so the slice and sheet pictures cut through both of them.
+#
+# The snapshots keep only what the movies and the horizon finder need, as
+# floats: 17 of the 24 variables, about 143 MB each at 128^3.
+physics      = bssn
+bssn_test    = puncture
+bh_mass      = 0.5 0.5
+bh_pos       = -1.5 0 0   1.5 0 0
+lapse        = 1+log
+shift        = gammadriver
+shift_advect = 1
+eta          = 2.0
+ko_sigma     = 0.1
+chi_floor    = 1e-6
+r_mask       = 1.0
+n            = 128 128 128
+lower        = -8 -8 -8
+upper        = 8 8 8
+periodic     = 0 0 0
+cfl          = 0.25
+t_end        = 30
+diag_every   = 10
+out_every    = 10
+out_vars     = alpha beta1 beta2 chi gt11 gt12 gt13 gt22 gt23 gt33 At11 At12 At13 At22 At23 At33 trK
+out_single   = 1
+out_dir      = runs/head_on
