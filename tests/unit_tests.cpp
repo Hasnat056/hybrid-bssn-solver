@@ -280,10 +280,80 @@ static void test_psi4() {
   // Mode list and column names.
   {
     check(psi4_modes(2).size() == 5, T, "l = 2 must have 5 modes");
+    check(psi4_modes(3).size() == 12, T, "lmax = 3 must have 5 + 7 modes");
+    check(psi4_modes(4).size() == 21, T, "lmax = 4 must have 5 + 7 + 9 modes");
+    check(psi4_modes(4).front() == std::pair<int, int>(2, -2), T, "first mode must be (2,-2)");
+    check(psi4_modes(4).back() == std::pair<int, int>(4, 4), T, "last mode at lmax = 4 must be (4,4)");
     Psi4Config cfg;
     cfg.radii = {4.0, 5.0};
     check(psi4_column_names(cfg).size() == 20, T, "2 radii x 5 modes x (re, im) must be 20 columns");
     check(psi4_column_names(cfg)[4] == "psi4_r4.00_l2m0_re", T, "column name format");
+    cfg.lmax = 4;
+    check(psi4_column_names(cfg).size() == 84, T, "lmax = 4: 2 radii x 21 modes x (re, im) must be 84 columns");
+    check(psi4_column_names(cfg)[4] == "psi4_r4.00_l2m0_re", T, "l = 2 block must come first, unchanged");
+    check(psi4_column_names(cfg).back() == "psi4_r5.00_l4m4_im", T, "last column at lmax = 4");
+  }
+
+  // Higher modes: analytic values of conj(_{-2}Y_lm) at theta = pi/2
+  // (ct = 0, st = 1, phi = 0), from the Wigner-d formula in psi4.cpp.
+  // These are exact identities, so the tolerance is 1e-12; the
+  // orthonormality check below is the one with a quadrature tolerance.
+  {
+    const double pi = std::acos(-1.0);
+    // (2,0): sqrt(15/32pi) (the old closed form, unchanged).
+    check(close(conj_spin_weighted_harmonic(2, 0, 0.0, 1.0, 0.0).real(), std::sqrt(15.0 / (32.0 * pi)), 1e-12),
+          T, "l=2 m=0 harmonic value at theta=pi/2");
+    // (3,3): d^3_{3,2}(pi/2) = -sqrt(6)/8, so the value is
+    // -sqrt(7/4pi) * sqrt(6)/8 = -sqrt(42)/(16 sqrt(pi)).
+    check(close(conj_spin_weighted_harmonic(3, 3, 0.0, 1.0, 0.0).real(), -std::sqrt(42.0) / (16.0 * std::sqrt(pi)),
+                1e-12),
+          T, "l=3 m=3 harmonic value at theta=pi/2");
+    check(std::fabs(conj_spin_weighted_harmonic(3, 3, 0.0, 1.0, 0.0).imag()) < 1e-14, T,
+          "l=3 m=3 harmonic must be real at phi=0");
+    // (3,0): d^3_{0,2}(pi/2) = 0 (proportional to cos theta).
+    check(std::fabs(conj_spin_weighted_harmonic(3, 0, 0.0, 1.0, 0.0).real()) < 1e-14, T,
+          "l=3 m=0 harmonic must vanish at theta=pi/2");
+    // (4,0): d^4_{0,2}(pi/2) = -sqrt(10)/128, so the value is
+    // -sqrt(9/4pi) * sqrt(10)/128 = -3 sqrt(10)/(256 sqrt(pi)).
+    check(close(conj_spin_weighted_harmonic(4, 0, 0.0, 1.0, 0.0).real(),
+                -3.0 * std::sqrt(10.0) / (256.0 * std::sqrt(pi)), 1e-12),
+          T, "l=4 m=0 harmonic value at theta=pi/2");
+    // l = 2 still goes through the old closed forms: the values above
+    // for (2,0) and the column-name check are the bit-identity check
+    // by construction (conj_spin_weighted_harmonic dispatches l = 2
+    // to the original function, and the extractor uses 16 x 32
+    // quadrature at lmax = 2, exactly as before).
+  }
+
+  // Higher modes: orthonormality, int conj(Y_lm) Y_l'm' dOmega = delta.
+  // Midpoint rule on a 120 x 240 theta/phi grid; the tolerance is the
+  // quadrature error of that grid (the analytic values above are the
+  // exact checks). Y = conj(conj(Y)).
+  {
+    const int nth = 120, nph = 240;
+    const double dth = std::acos(-1.0) / nth, dph = 2.0 * std::acos(-1.0) / nph;
+    auto inner = [&](int l1, int m1, int l2, int m2) {
+      std::complex<double> s(0, 0);
+      for (int it = 0; it < nth; ++it) {
+        const double th = (it + 0.5) * dth, ct = std::cos(th), st = std::sin(th);
+        for (int ip = 0; ip < nph; ++ip) {
+          const double ph = (ip + 0.5) * dph;
+          const std::complex<double> a = conj_spin_weighted_harmonic(l1, m1, ct, st, ph);
+          const std::complex<double> b = std::conj(conj_spin_weighted_harmonic(l2, m2, ct, st, ph));
+          s += a * b * st * dth * dph;
+        }
+      }
+      return s;
+    };
+    for (const auto& lm : psi4_modes(4)) {
+      const auto v = inner(lm.first, lm.second, lm.first, lm.second);
+      check(close(v.real(), 1.0, 2e-3) && std::fabs(v.imag()) < 2e-3, T, "harmonic norm != 1");
+    }
+    const std::pair<int, int> off[][2] = {{{2, 0}, {3, 0}}, {{2, 2}, {4, 2}}, {{3, 1}, {3, -1}}, {{4, 0}, {2, 0}}};
+    for (const auto& pr : off) {
+      const auto v = inner(pr[0].first, pr[0].second, pr[1].first, pr[1].second);
+      check(std::fabs(v.real()) < 2e-3 && std::fabs(v.imag()) < 2e-3, T, "harmonics not orthogonal");
+    }
   }
 
   // Linearised plane wave, amplitude 1e-3 (nonlinear corrections ~1e-6).

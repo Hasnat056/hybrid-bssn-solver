@@ -144,7 +144,69 @@ std::complex<double> conj_sylm2(int m, double ct, double st, double phi) {
   return std::polar(amp * f, -static_cast<double>(m) * phi);
 }
 
+double small_factorial(int n) {
+  double f = 1.0;
+  for (int i = 2; i <= n; ++i) f *= static_cast<double>(i);
+  return f;
+}
+
+// Wigner small-d matrix element d^l_{mp,m}(beta), from the standard sum
+// (Edmonds, "Angular Momentum in Quantum Mechanics", eq. (4.1.15);
+// also Wikipedia, "Wigner D-matrix"):
+//
+//   d^l_{mp,m}(beta) = sum_s (-1)^{mp-m+s} sqrt((l+mp)! (l-mp)! (l+m)! (l-m)!)
+//     / ((l+m-s)! s! (mp-m+s)! (l-mp-s)!)
+//     * cos(beta/2)^{2l+m-mp-2s} sin(beta/2)^{mp-m+2s}
+//
+// summed over the s for which every factorial is defined. ch and sh are
+// cos(beta/2) and sin(beta/2); the caller passes sqrt((1+ct)/2) and
+// sqrt((1-ct)/2), so no acos is needed. l <= 4 here, so every factorial
+// is at most 8! and the sum has at most 5 terms.
+double wigner_d(int l, int mp, int m, double ch, double sh) {
+  const double norm =
+      std::sqrt(small_factorial(l + mp) * small_factorial(l - mp) * small_factorial(l + m) * small_factorial(l - m));
+  double sum = 0;
+  for (int s = 0; s <= l; ++s) {
+    const int a = l + m - s, b = s, c = mp - m + s, d = l - mp - s;
+    if (a < 0 || b < 0 || c < 0 || d < 0) continue;
+    const int pcos = 2 * l + m - mp - 2 * s, psin = mp - m + 2 * s;
+    double term = norm / (small_factorial(a) * small_factorial(b) * small_factorial(c) * small_factorial(d));
+    term *= std::pow(ch, pcos) * std::pow(sh, psin);
+    if (std::abs(mp - m + s) % 2 != 0) term = -term;  // (-1)^{mp-m+s}
+    sum += term;
+  }
+  return sum;
+}
+
+// General spin-weight -2 harmonic, conj(_{-2}Y_lm), from the Wigner
+// small-d matrix:
+//
+//   _{-2}Y_lm(theta, phi) = sqrt((2l+1)/4pi) d^l_{m,2}(theta) e^{i m phi}
+//
+// The phase convention is the one fixed by the l = 2 closed forms
+// above: no (-1)^m prefactor. Checked term by term against those
+// closed forms for l = 2 (see the report): for every m in -2..2 the
+// sum above reproduces the closed-form amplitude and phi dependence
+// exactly (e.g. m = 2 gives d^2_{2,2} = cos^4(theta/2), hence
+// sqrt(5/64pi) (1+cos theta)^2; m = 1 gives
+// d^2_{1,2} = 2 cos^3(theta/2) sin(theta/2), hence
+// sqrt(5/16pi) sin(theta) (1+cos theta)). The extractor therefore
+// keeps the closed forms for l = 2 and uses this only for l >= 3.
+std::complex<double> conj_sylm_general(int l, int m, double ct, double st, double phi) {
+  const double ch = std::sqrt(std::fmax(0.0, (1.0 + ct) / 2.0));
+  const double sh = std::sqrt(std::fmax(0.0, (1.0 - ct) / 2.0));
+  (void)st;  // the Wigner-d form needs only cos(theta/2), sin(theta/2)
+  const double amp = std::sqrt((2.0 * l + 1.0) / (4.0 * PI));
+  const double d = wigner_d(l, m, 2, ch, sh);
+  return std::polar(amp * d, -static_cast<double>(m) * phi);
+}
+
 }  // namespace
+
+std::complex<double> conj_spin_weighted_harmonic(int l, int m, double ct, double st, double phi) {
+  if (l == 2) return conj_sylm2(m, ct, st, phi);
+  return conj_sylm_general(l, m, ct, st, phi);
+}
 
 Psi4Config read_psi4(const Params& p) {
   Psi4Config cfg;
@@ -166,14 +228,17 @@ Psi4Config read_psi4(const Params& p) {
     if (!std::isfinite(r) || !(r > 0))
       par::abort("psi4_radii must be > 0 and finite, got " + std::to_string(r));
   cfg.lmax = p.integer("psi4_lmax", 2);
-  if (cfg.lmax != 2)
-    par::abort("psi4_lmax must be 2 (only l = 2 modes are implemented), got " + std::to_string(cfg.lmax));
+  if (cfg.lmax < 2 || cfg.lmax > 4)
+    par::abort("psi4_lmax must be 2, 3 or 4 (modes l = 2..lmax), got " + std::to_string(cfg.lmax));
   return cfg;
 }
 
 std::vector<std::pair<int, int>> psi4_modes(int lmax) {
-  if (lmax != 2) par::abort("psi4_modes: only lmax = 2 is implemented");
-  return {{2, -2}, {2, -1}, {2, 0}, {2, 1}, {2, 2}};
+  if (lmax < 2 || lmax > 4) par::abort("psi4_modes: lmax must be 2, 3 or 4");
+  std::vector<std::pair<int, int>> modes;
+  for (int l = 2; l <= lmax; ++l)
+    for (int m = -l; m <= l; ++m) modes.push_back({l, m});
+  return modes;
 }
 
 std::vector<std::string> psi4_column_names(const Psi4Config& cfg) {
@@ -404,7 +469,10 @@ std::complex<double> psi4_at_point(const double u[24], const double d1[3 * 24], 
 }
 
 Psi4Extractor::Psi4Extractor(const Psi4Config& cfg) : cfg_(cfg) {
-  gauss_legendre(16, gl_x_, gl_w_);
+  // Quadrature scales with lmax (see psi4.h): 16 x 32 at lmax = 2
+  // (unchanged), 24 x 48 at lmax = 4.
+  gauss_legendre(4 * cfg_.lmax + 8, gl_x_, gl_w_);
+  nphi_ = 8 * cfg_.lmax + 16;
 }
 
 std::vector<double> Psi4Extractor::extract(const Block& b, const Fields& u) const {
@@ -466,7 +534,8 @@ std::vector<double> Psi4Extractor::extract(const Block& b, const Fields& u) cons
         const double im = interpolate(b, psi.var(1), x);
         const std::complex<double> v(re, im);
         for (size_t mi = 0; mi < modes.size(); ++mi) {
-          const std::complex<double> c = v * conj_sylm2(modes[mi].second, ct, st, phi) * w;
+          const std::complex<double> c =
+              v * conj_spin_weighted_harmonic(modes[mi].first, modes[mi].second, ct, st, phi) * w;
           const size_t idx = (ri * modes.size() + mi) * 2;
           part[idx] += c.real();
           part[idx + 1] += c.imag();
