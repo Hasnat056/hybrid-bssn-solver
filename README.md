@@ -93,6 +93,7 @@ Each run writes to `out_dir`:
 | `robust_stability.par` | flat space plus 1e-10 random noise in all 24 variables |
 | `outer_pulse.par` | flat space with a bump in the lapse; tests the outer (Sommerfeld) boundary |
 | `single_puncture.par` | tier 2: one black hole of mass 1, 64^3 points on [-8, 8]^3, to t = 50 |
+| `head_on.par` | tier 3: two black holes of mass 0.5, 3 M apart, head-on collision, 128^3 on [-8, 8]^3, to t = 30 |
 
 All parameters and their defaults are listed in `docs/design.md`, section 7.
 
@@ -120,6 +121,7 @@ Helper scripts:
 - `scripts/convergence.py COLUMN RUN1 RUN2 ...`: convergence order (dx read from each log).
 - `scripts/plot_norms.py RUN --cols H_L2`: plot of norms against time (`--linear` for values like `p0_alpha`).
 - `scripts/animate.py RUN --mode line|slice --var alpha --out x.mp4`: animation of a run saved with `out_every > 0`.
+- `scripts/render_stream.py RUN FRAMES [--delete]`: 3D and slice movies drawn while the run is going (uses `render3d.py`, `render.py`, `horizon.py`).
 - `scripts/run_single_pc.sh`: timing sweep on the black hole; `scripts/speedup.py` turns it into S(p) and E(p).
 
 ### Demo animations
@@ -132,6 +134,17 @@ python scripts/animate.py runs/demo_1d --mode line --out runs/demo_1d/gauge_wave
 # black hole: the lapse on the middle plane (after the single_puncture run above)
 python scripts/animate.py runs/single_puncture --mode slice --var alpha --out runs/single_puncture/lapse.mp4
 ```
+
+### Two black holes, head-on (`params/head_on.par`)
+
+Two holes of mass 0.5 start at rest 3 M apart, fall together and merge. The run is 128^3 on [-8, 8]^3 to t = 30 (953 steps) and saves a snapshot every 10 steps. To keep the disk small the snapshots only hold the 17 variables the pictures need, as floats (`out_vars`, `out_single = 1`), and `render_stream.py` draws each snapshot while the solver is still running and then deletes it:
+
+```bash
+OMP_NUM_THREADS=8 mpirun -np 1 --bind-to none build/bssn_mpi params/head_on.par &
+python scripts/render_stream.py runs/head_on runs/visuals/head_on_frames --delete --fps 30
+```
+
+This writes three movies next to the frame folder: `shells` (3D surfaces of the lapse with the apparent horizons in black), `sheet` (the lapse on the middle plane as a height map) and `slice` (lapse and shift on the middle plane with the puncture tracks). The horizon finder (`scripts/horizon.py`) looks for the outermost level of chi where the expansion of the surface is zero and splits it into one piece per hole. The two horizons give masses of about 0.53 to 0.56 each before the merger, a common horizon appears near t = 11 M with mass about 0.97 to 0.99, and the punctures meet at about t = 20 to 25 M. After that the mass drifts down to about 0.86 by t = 28 M, which is numerical error from the small box and the coarse grid.
 
 ## Code layout
 
@@ -162,7 +175,14 @@ See `docs/test_report.md` for the full list of acceptance checks.
 - **Single black hole:** 64^3 on [-8, 8]^3 runs to t = 50 in under 8 minutes (1 rank x 8 threads) with no blow-up. The puncture stays at the origin and the lapse takes the expected trumpet shape. The lapse at the puncture is still falling slowly at t = 50, so AC8 is not fully met yet. The constraints converge at order 2.2 (H) and 2.9 (momentum).
 - **Single-PC timing:** black hole at 64^3, T(1) = 21.5 s for 10 steps. Best speedup 4.62 at 1 rank x 12 threads, and 3.95 at 1 x 8. Several ranks on this one laptop spend 20% to 28% of the time waiting in the halo exchange.
 
-## Notes for the multi-laptop step
+## Two laptops (Fedora + MacBook M2)
 
-- The i5-1235U has 2 fast cores (4.4 GHz, with hyper-threading) and 8 efficiency cores (3.3 GHz). With several MPI ranks on this one laptop, the ranks finish each RK4 stage at slightly different times depending on which cores their threads got, and every halo exchange makes the faster rank wait. `timings.csv` shows this as `halo_wait_s`, which is much larger than the real transfer time (the same exchange takes about 0.06 ms in a ping-pong test). On one laptop, 1 rank with all threads is fastest. The same effect will be much stronger across the three laptops, which is why we planned speed-weighted block sizes.
-- The MacBook (M2) needs Open MPI from Homebrew, and OpenMP for Apple clang (`brew install libomp`) or GCC from Homebrew. All three laptops must use the same Open MPI version.
+Both laptops use Open MPI 5.0.9 built from source into `~/bssn_pdc/openmpi`, because the Fedora package and Homebrew ship different PRRTE versions that will not talk to each other. `scripts/cluster/run2.sh` starts rank 0 on this laptop and rank 1 on the Mac over TCP (ports from 10000, because Fedora's firewall blocks the default range), and `scripts/cluster/ssh_map.sh` swaps the home folder in the paths, since the Mac's home is under `/Users`. After the run it copies the Mac's field files back.
+
+- **Correctness:** a 2-laptop run of the single black hole matched the 1-laptop run to 7.8e-16.
+- **Speed:** over our WiFi (about 2 MB/s) the halo exchange is so slow that two laptops are slower than one, so the big runs were done on the Mac alone. The M2 is about 1.9 times faster per step than the i5-1235U, so equal blocks would also leave the Mac waiting. Speed-weighted blocks and a wired network are needed before multi-laptop scaling makes sense.
+- **Mac timings (1 rank x 8 threads):** single black hole at 64^3, 0.240 s per step. Head-on collision at 128^3, 2.06 s per step (1970 s for 953 steps), or 3.21 s per step (3063 s) with `render_stream.py` drawing at the same time.
+
+### Older notes
+
+- The i5-1235U has 2 fast cores (4.4 GHz, with hyper-threading) and 8 efficiency cores (3.3 GHz). With several MPI ranks on this one laptop, the ranks finish each RK4 stage at slightly different times depending on which cores their threads got, and every halo exchange makes the faster rank wait. `timings.csv` shows this as `halo_wait_s`, which is much larger than the real transfer time (the same exchange takes about 0.06 ms in a ping-pong test). On one laptop, 1 rank with all threads is fastest.
