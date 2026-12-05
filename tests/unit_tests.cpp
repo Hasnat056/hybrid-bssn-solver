@@ -526,6 +526,177 @@ static void test_horizon() {
   }
 }
 
+// ---- Bowen-York punctures -------------------------------------------------
+// Written, not run (build-only scope): the user verifies them. The
+// hand-computed values below are the check on the Bowen-York formula
+// itself; the adm_to_bssn comparison is the check on the psi^-6
+// convention (header); the u-solve checks are the check on the
+// puncture-method Hamiltonian-constraint solve.
+static void test_bowen_york() {
+  using namespace bssn;
+  const char* T = "bowen_york";
+
+  // P = S = 0 reproduces Brill-Lindquist exactly (r = 1, psi = 1.5).
+  {
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    bh.momentum = {{0.0, 0.0, 0.0}};
+    bh.spin = {{0.0, 0.0, 0.0}};
+    check(!bowen_york_active(bh), T, "P = S = 0 must not be Bowen-York");
+    double u[NV];
+    puncture_point(bh, 0.6, 0.0, 0.8, u);
+    check(close(u[i_chi], 1 / std::pow(1.5, 4), 1e-14), T, "BL chi != psi^-4");
+    check(close(u[i_alpha], 1 / (1.5 * 1.5), 1e-14), T, "BL alpha != psi^-2");
+    check(u[i_At11] == 0 && u[i_At12] == 0 && u[i_At33] == 0, T, "BL At != 0");
+  }
+
+  // Spin hand-check: S = (0, 0, 0.5) at (1, 0, 0) gives only
+  // Atilde_12 = 3 S / r^3 = 1.5 (eps_120 = +1 picks out S_z n_x).
+  {
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    bh.momentum = {{0.0, 0.0, 0.0}};
+    bh.spin = {{0.0, 0.0, 0.5}};
+    check(bowen_york_active(bh), T, "spin must be Bowen-York");
+    double A[6];
+    bowen_york_atilde(bh, 1.0, 0.0, 0.0, A);
+    check(close(A[1], 1.5, 1e-14), T, "spin Atilde_12 != 3S/r^3");
+    check(A[0] == 0 && A[2] == 0 && A[3] == 0 && A[4] == 0 && A[5] == 0, T, "spin Atilde has other components");
+  }
+
+  // Momentum hand-check: P = (0.3, 0, 0) at (0, 1, 0) gives only
+  // Atilde_12 = (3/2) P_x = 0.45 (P.n = 0, so the trace term drops).
+  {
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    bh.momentum = {{0.3, 0.0, 0.0}};
+    bh.spin = {{0.0, 0.0, 0.0}};
+    double A[6];
+    bowen_york_atilde(bh, 0.0, 1.0, 0.0, A);
+    check(close(A[1], 0.45, 1e-14), T, "momentum Atilde_12 != (3/2) P_x");
+    check(A[0] == 0 && A[2] == 0 && A[3] == 0 && A[4] == 0 && A[5] == 0, T, "momentum Atilde has other components");
+  }
+
+  // Tracefree and transverse at a generic point.
+  {
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    bh.momentum = {{0.2, -0.1, 0.05}};
+    bh.spin = {{0.1, 0.2, -0.3}};
+    const double x[3] = {1.3, 0.4, -0.7};
+    double A[6];
+    bowen_york_atilde(bh, x[0], x[1], x[2], A);
+    const double tr = A[0] + A[3] + A[5];
+    const double scale = std::fmax(std::fabs(A[0]), std::fmax(std::fabs(A[1]), std::fabs(A[3])));
+    check(std::fabs(tr) < 1e-12 * (1.0 + scale), T, "Atilde trace != 0");
+    // Divergence by central differences (h = 1e-3): the Bowen-York
+    // tensor is transverse, so d_j Atilde_ij = 0 for each i.
+    const double h = 1e-3;
+    // Stored order (11, 12, 13, 22, 23, 33) for the pair (i, j).
+    const int qof[3][3] = {{0, 1, 2}, {1, 3, 4}, {2, 4, 5}};
+    for (int i = 0; i < 3; ++i) {
+      double div = 0;
+      for (int j = 0; j < 3; ++j) {
+        double xp[3] = {x[0], x[1], x[2]}, xm[3] = {x[0], x[1], x[2]};
+        xp[j] += h;
+        xm[j] -= h;
+        double Ap[6], Am[6];
+        bowen_york_atilde(bh, xp[0], xp[1], xp[2], Ap);
+        bowen_york_atilde(bh, xm[0], xm[1], xm[2], Am);
+        div += (Ap[qof[i][j]] - Am[qof[i][j]]) / (2 * h);
+      }
+      check(std::fabs(div) < 1e-5, T, "Atilde divergence != 0");
+    }
+  }
+
+  // psi^-6 convention: puncture_point_by must agree with adm_to_bssn
+  // on the same (g, K) = (psi^4 delta, psi^-2 Atilde).
+  {
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    bh.momentum = {{0.1, 0.2, 0.0}};
+    bh.spin = {{0.0, 0.0, 0.3}};
+    const double psi = 1.5;
+    double A[6];
+    bowen_york_atilde(bh, 0.6, 0.0, 0.8, A);  // r = 1
+    const double p4 = psi * psi * psi * psi;
+    const double g[3][3] = {{p4, 0, 0}, {0, p4, 0}, {0, 0, p4}};
+    double K[3][3] = {{0}};
+    const int pi[6] = {0, 0, 0, 1, 1, 2}, pj[6] = {0, 1, 2, 1, 2, 2};
+    for (int q = 0; q < 6; ++q) K[pi[q]][pj[q]] = K[pj[q]][pi[q]] = A[q] / (psi * psi);
+    const double beta[3] = {0, 0, 0};
+    double u1[NV], u2[NV];
+    adm_to_bssn(g, K, 1.0 / (psi * psi), beta, u1);
+    puncture_point_by(bh, psi, A, u2);
+    for (int v = 0; v < NV; ++v)
+      check(close(u1[v], u2[v], 1e-14), T, "puncture_point_by disagrees with adm_to_bssn");
+  }
+
+  // u-solve: P = S = 0 gives u = 0 exactly (one sweep, zero residual).
+  {
+    Block b = serial_block(16, -4.0, 4.0);
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    bh.momentum = {{0.0, 0.0, 0.0}};
+    bh.spin = {{0.0, 0.0, 0.0}};
+    std::vector<double> u;
+    double max_res = -1;
+    const int it = solve_bowen_york_u(b, bh, BowenYorkSolve{}, u, max_res);
+    check(it == 1, T, "P = S = 0 solve must finish in one sweep");
+    check(max_res == 0, T, "P = S = 0 solve residual must be 0");
+    double umax = 0;
+    for (double v : u) umax = std::fmax(umax, std::fabs(v));
+    check(umax == 0, T, "P = S = 0 solve must give u = 0");
+  }
+
+  // u-solve: small momentum. The solve must converge with a small
+  // residual, u must be small and non-negative (maximum principle:
+  // -Delta u = (1/8) psi^-7 Atilde^2 > 0), and the residual must be
+  // far below the Brill-Lindquist violation (u = 0) at the same points.
+  {
+    Block b = serial_block(16, -4.0, 4.0);
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    bh.momentum = {{0.1, 0.0, 0.0}};
+    bh.spin = {{0.0, 0.0, 0.0}};
+    std::vector<double> u;
+    double max_res = -1;
+    const int it = solve_bowen_york_u(b, bh, BowenYorkSolve{}, u, max_res);
+    check(it > 1 && it < 20000, T, "small-P solve must converge in range");
+    check(max_res < 1e-8, T, "small-P solve residual must be < 1e-8");
+    double umin = 0, umax = 0;
+    for (int k = NG; k < NG + b.n[2]; ++k)
+      for (int j = NG; j < NG + b.n[1]; ++j)
+        for (int i = NG; i < NG + b.n[0]; ++i) {
+          const double v = u[b.idx(i, j, k)];
+          umin = std::fmin(umin, v);
+          umax = std::fmax(umax, v);
+        }
+    check(umin >= -1e-12, T, "u must not go negative");
+    check(umax > 0 && umax < 0.1, T, "u must be small and positive");
+    // Brill-Lindquist violation at the same points: with u = 0 the
+    // residual is just the source term (1/8) psi_BL^-7 Atilde^2.
+    double bl_max = 0;
+    for (int k = NG; k < NG + b.n[2]; ++k)
+      for (int j = NG; j < NG + b.n[1]; ++j)
+        for (int i = NG; i < NG + b.n[0]; ++i) {
+          const double psi = psi_bl(bh, b.x(0, i), b.x(1, j), b.x(2, k));
+          const double s = 0.125 * std::pow(psi, -7.0) *
+                           bowen_york_atilde_sq(bh, b.x(0, i), b.x(1, j), b.x(2, k));
+          bl_max = std::fmax(bl_max, s);
+        }
+    check(bl_max > 1e-4, T, "BL violation must be large (else the test is vacuous)");
+    check(max_res < 1e-4 * bl_max, T, "solve must reduce the BL violation by > 1e4");
+  }
+}
+
 int main() {
   test_fd_exact();
   test_fd_order();
@@ -537,6 +708,7 @@ int main() {
   test_puncture_point();
   test_psi4();
   test_horizon();
+  test_bowen_york();
   if (failures == 0) std::printf("all unit tests passed\n");
   return failures == 0 ? 0 : 1;
 }

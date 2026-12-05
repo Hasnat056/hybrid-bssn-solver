@@ -11,7 +11,8 @@
 //   robust_stability  flat space plus small random noise (tier 1)
 //   minkowski         plain flat space
 //   pulse             flat space with a bump in the lapse (tests the outer boundary)
-//   puncture          one or more black holes, Brill-Lindquist data (tier 2)
+//   puncture          one or more black holes, Brill-Lindquist data, or
+//                     Bowen-York data with momentum and spin (tier 2/3)
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -75,6 +76,18 @@ class Bssn : public Physics {
     seed_ = static_cast<uint64_t>(p.integer("seed", 1));
     pulse_ = read_pulse(p);
     if (test_ == "puncture") bh_ = read_punctures(p);
+    // Bowen-York data (nonzero bh_momentum or bh_spin): the conformal
+    // factor must be solved for, not assumed (see puncture.h). The
+    // u-solve has no halo exchange, so it is serial-only in this
+    // version; abort here, before any work, rather than mid-run.
+    by_active_ = (test_ == "puncture") && bowen_york_active(bh_);
+    if (by_active_ && par::size() != 1)
+      par::abort("bowen-york initial data is serial-only in this version: the u-solve has no halo exchange, "
+                 "so it cannot run with " +
+                 std::to_string(par::size()) + " ranks; run with 1 rank");
+    by_cfg_.tol = p.num("by_tol", 1e-10);
+    by_cfg_.max_iter = p.integer("by_max_iter", 20000);
+    by_cfg_.omega = p.num("by_omega", 0.0);
     r_mask_ = p.num("r_mask", 2.0);
     if (!std::isfinite(r_mask_) || r_mask_ < 0)
       par::abort("r_mask must be >= 0, got " + std::to_string(r_mask_));
@@ -138,6 +151,31 @@ class Bssn : public Physics {
   // Gt^i from finite differences of the metric (ghosts are filled), so it
   // matches what the evolution sees; then the noise for robust stability.
   bool finish_initial_data(const Block& b, Fields& f) override {
+    if (by_active_) {
+      // Correct the Brill-Lindquist starting values with the solved
+      // conformal factor before Gt is computed from the metric: chi,
+      // alpha and At all change with psi = psi_BL + u, while gt stays
+      // delta and trK stays 0. The driver refills the ghosts after this
+      // (it returns true), so the corrected values are what the first
+      // RHS sees.
+      std::vector<double> u;
+      double max_res = 0;
+      solve_bowen_york_u(b, bh_, by_cfg_, u, max_res);
+      for_owned(b, [&](int i, int j, int k) {
+        const size_t p = b.idx(i, j, k);
+        const double x = b.x(0, i), y = b.x(1, j), z = b.x(2, k);
+        const double psi = psi_bl(bh_, x, y, z) + u[p];
+        double A[6];
+        bowen_york_atilde(bh_, x, y, z, A);
+        double uu[NV];
+        puncture_point_by(bh_, psi, A, uu);
+        // Only chi, At and alpha change (gt, trK, beta, B were already
+        // right); copy those, so no other variable is touched.
+        f.var(i_chi)[p] = uu[i_chi];
+        for (int q = 0; q < 6; ++q) f.var(i_At11 + q)[p] = uu[i_At11 + q];
+        f.var(i_alpha)[p] = uu[i_alpha];
+      });
+    }
     const Stencil s(b, sigma_);
     Fields gt(3, b.npts);
     for_owned(b, [&](int i, int j, int k) {
@@ -310,6 +348,8 @@ class Bssn : public Physics {
   uint64_t seed_ = 1;
   Pulse pulse_;
   Punctures bh_;
+  bool by_active_ = false;  // any puncture has momentum or spin
+  BowenYorkSolve by_cfg_{};
   double r_mask_ = 2.0;
 };
 
