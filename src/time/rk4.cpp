@@ -17,9 +17,19 @@ void RK4::step(Fields& u, double dt, const std::function<void(Fields&, Fields&)>
                const std::function<void(Fields&)>& after) {
   const size_t n = u.data.size();
   update.start();
-  u0_.data = u.data;
+  // P3 item 13: u0_ = u was a serial std::vector assignment (a single-
+  // threaded memcpy over the whole state) followed by a separate parallel
+  // loop zeroing acc_. Fuse both into one parallel loop: an element-wise
+  // copy writes exactly the same values as the memcpy, and zeroing acc_
+  // here is identical to zeroing it in its own loop. (Zeroing acc_ must
+  // NOT be fused into axpy_stage instead: acc[q] += w*k[q] with acc[q]
+  // starting at 0.0 would give 0 + (-0) = +0 where the original gives
+  // -0 + ... — a sign-of-zero bit difference in the accumulated sum.)
 #pragma omp parallel for schedule(static)
-  for (size_t q = 0; q < n; ++q) acc_.data[q] = 0.0;
+  for (size_t q = 0; q < n; ++q) {
+    u0_.data[q] = u.data[q];
+    acc_.data[q] = 0.0;
+  }
   update.stop();
 
   const double c[3] = {0.5 * dt, 0.5 * dt, dt};  // where stages 2, 3, 4 are evaluated

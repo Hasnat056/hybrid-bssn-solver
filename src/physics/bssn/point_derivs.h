@@ -40,4 +40,24 @@ void advection(const Fields& f, fd::idx_t p, const Stencil& s, const double beta
 // Kreiss-Oliger dissipation term of variable v at p.
 double dissipation(const Fields& f, int v, fd::idx_t p, const Stencil& s);
 
+// Fused, row-at-a-time derivative evaluation for rhs() (P3, item 11).
+// Fills u, d1, d2, adv and ko (the dissipation sum, ko_fac-weighted, or 0
+// when need_ko is false) in a single pass over the field, one variable at
+// a time: each variable's three centre lines are loaded once into small
+// local buffers and every derivative of that variable is evaluated from
+// those buffers. The arithmetic of each derivative is exactly the
+// arithmetic of fd::d1/d2/d11/up/ko, in the same order with the same
+// coefficients, so the results are bit-identical to calling
+// values_and_d1 + second_derivs + advection + dissipation separately —
+// the only change is where the input values come from, and the buffers
+// hold exact copies of the field values. In particular the mixed second
+// derivative is built from the unscaled first-derivative combination
+// g = f[-2] - 8 f[-1] + 8 f[+1] - f[+2] at the neighbouring points,
+// exactly as fd::d11 does, and then combined with the same (iha*ihb/144)
+// factor; it is NOT computed by applying a scaled d1 twice, which would
+// round differently. The old per-derivative functions are kept unchanged
+// for the diagnostics / initial-data callers.
+void rhs_derivs(const Fields& f, fd::idx_t p, const Stencil& s, bool need_ko, double* u, double* d1,
+                double* d2, double* adv, double* ko);
+
 }  // namespace bssn

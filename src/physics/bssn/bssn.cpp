@@ -161,16 +161,18 @@ class Bssn : public Physics {
 #pragma omp parallel for collapse(2) schedule(dynamic, 4)
     for (int k = reg.lo[2]; k < reg.hi[2]; ++k)
       for (int j = reg.lo[1]; j < reg.hi[1]; ++j) {
-        double u[NV], d1[3 * NV], d2[6 * N_D2], adv[NV], rr[NV];
+        double u[NV], d1[3 * NV], d2[6 * N_D2], adv[NV], ko[NV], rr[NV];
         for (int i = reg.lo[0]; i < reg.hi[0]; ++i) {
           const fd::idx_t p = b.idx(i, j, k);
-          values_and_d1(f, p, s, u, d1);
-          second_derivs(f, p, s, d2);
-          const double beta[3] = {u[i_beta1], u[i_beta2], u[i_beta3]};
-          advection(f, p, s, beta, adv);
+          // P3 item 11: one fused pass over the field per point instead of
+          // four separate passes (values_and_d1, second_derivs, advection,
+          // dissipation), each re-reading the same neighbours. rhs_derivs
+          // uses exactly the same derivative arithmetic, so the results
+          // are bit-identical; see point_derivs.h.
+          rhs_derivs(f, p, s, sigma_ != 0.0, u, d1, d2, adv, ko);
           rhs_point(u, d1, d2, adv, gauge_, rr);
           if (sigma_ != 0.0)
-            for (int v = 0; v < NV; ++v) rr[v] += dissipation(f, v, p, s);
+            for (int v = 0; v < NV; ++v) rr[v] += ko[v];
           for (int v = 0; v < NV; ++v) r.var(v)[p] = rr[v];
         }
       }

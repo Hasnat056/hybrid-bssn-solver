@@ -19,6 +19,23 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   auto hi = prm_.list("upper", {1, 1, 1});
   auto per = prm_.list("periodic", {1, 1, 1});
   auto fdims = prm_.list("dims", {0, 0, 0});
+  // P3 item 14: per-rank speed factors for a weighted decomposition, one
+  // value per rank in rank order, e.g. rank_weights="1.9 1" for a 1.9x
+  // faster rank 0. Absent means the equal split. The values are relative
+  // speeds, not absolute timings — measure them on the actual machines
+  // (e.g. a short single-rank timing run) and do not hard-code one pair
+  // of laptops' ratio into the program.
+  std::vector<double> weights;
+  if (prm_.has("rank_weights")) {
+    weights = prm_.list("rank_weights", {});
+    if (static_cast<int>(weights.size()) != par::size())
+      par::abort("rank_weights needs one value per rank (got " + std::to_string(weights.size()) + ", have " +
+                 std::to_string(par::size()) + " ranks)");
+    for (size_t r = 0; r < weights.size(); ++r)
+      if (!std::isfinite(weights[r]) || !(weights[r] > 0))
+        par::abort("rank_weights must be > 0 and finite, got " + std::to_string(weights[r]) + " for rank " +
+                   std::to_string(r));
+  }
   if (nlist.size() != 3 || lo.size() != 3 || hi.size() != 3 || per.size() != 3 || fdims.size() != 3)
     par::abort("n, lower, upper, periodic and dims need 3 values each (quote them on the command line: n=\"32 32 32\")");
   int gn[3], forced[3];
@@ -96,7 +113,7 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
     }
   }
 
-  dc_ = make_decomp(gn, periodic, forced);
+  dc_ = make_decomp(gn, periodic, forced, weights);
   b_ = make_block(dc_, gn, lo3, hi3);
   own_ = owned_region(b_);
   for (int d = 0; d < 3; ++d) has_outer_ = has_outer_ || b_.outer[d][0] || b_.outer[d][1];
@@ -156,6 +173,14 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
   std::snprintf(buf, sizeof buf, "grid %d x %d x %d, rank layout %d x %d x %d, dx %.6g, dt %.6g, steps %d", gn[0], gn[1],
                 gn[2], dc_.dims[0], dc_.dims[1], dc_.dims[2], dxmin, dt_, nsteps_);
   log_->line(buf);
+  if (!weights.empty()) {
+    std::string wline = "rank weights:";
+    for (double w : weights) wline += " " + std::to_string(w);
+    wline += "; this rank's block " + std::to_string(b_.n[0]) + " x " + std::to_string(b_.n[1]) + " x " +
+             std::to_string(b_.n[2]) + " at offset " + std::to_string(b_.off[0]) + " " + std::to_string(b_.off[1]) +
+             " " + std::to_string(b_.off[2]);
+    log_->line(wline);
+  }
   std::string dump = prm_.dump();
   if (!dump.empty() && dump.back() == '\n') dump.pop_back();
   log_->file_only("parameters:\n" + dump);
