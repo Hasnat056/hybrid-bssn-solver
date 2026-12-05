@@ -1,0 +1,35 @@
+# Tier 2, spinning: a single black hole of mass M = 1 at the origin with
+# spin a = S / M^2 = 0.5 along z (bh_spin = 0 0 0.5). Bowen-York data:
+# the conformal factor psi = psi_BL + u is solved for (Brandt &
+# Bruegmann puncture method) because K_ij != 0, so the Brill-Lindquist
+# psi no longer satisfies the Hamiltonian constraint. The u-solve is
+# serial-only in this version (no halo exchange): run with 1 rank.
+# Same box/dx as single_puncture.par (dx = 16/63 M, about 0.25 M).
+# Horizon finder and Psi4 extraction are both on, so this run checks
+# the spinning hole's horizon (R should stay near 2M) and its Psi4
+# (the m != 0 modes are nonzero for a spinning hole, unlike the
+# non-spinning case where only m = 0 appears).
+physics      = bssn
+bssn_test    = puncture
+bh_mass      = 1.0
+bh_pos       = 0 0 0
+bh_spin      = 0 0 0.5
+lapse        = 1+log
+shift        = gammadriver
+shift_advect = 1
+eta          = 2.0
+ko_sigma     = 0.1
+chi_floor    = 1e-6
+r_mask       = 2.0
+n            = 64 64 64
+lower        = -8 -8 -8
+upper        = 8 8 8
+periodic     = 0 0 0
+cfl          = 0.25
+t_end        = 50
+diag_every   = 10
+out_every    = 40
+horizon_enable = 1
+psi4_enable  = 1
+psi4_radii   = 4 5 6
+out_dir      = runs/spinning_puncture

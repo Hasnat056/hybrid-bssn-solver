@@ -99,7 +99,10 @@ Each run writes to `out_dir`:
 | `robust_stability.par` | flat space plus 1e-10 random noise in all 24 variables |
 | `outer_pulse.par` | flat space with a bump in the lapse; tests the outer (Sommerfeld) boundary |
 | `single_puncture.par` | tier 2: one black hole of mass 1, 64^3 points on [-8, 8]^3, to t = 50 |
+| `spinning_puncture.par` | tier 2, spinning: one black hole of mass 1, spin a = 0.5 along z, 64^3 on [-8, 8]^3, to t = 50 |
 | `head_on.par` | tier 3: two black holes of mass 0.5, 3 M apart, head-on collision, 128^3 on [-8, 8]^3, to t = 30 |
+| `head_on_wave.par` | tier 3, wave zone: as head-on but box [-12, 12]^3, 100^3, extraction radii 8, 9, 10 M, lmax = 4 |
+| `orbital.par` | tier 3, orbital: two black holes of mass 0.5, 3 M apart, quasi-circular orbit, 128^3 on [-8, 8]^3, to t = 30 |
 
 All parameters and their defaults are listed in `docs/design.md`, section 7.
 
@@ -112,7 +115,7 @@ ctest --test-dir build -L fast                  # without the slow robust stabil
 
 | Test | What it checks |
 |---|---|
-| `unit` | stencils exact on polynomials, block sizes, ADM to BSSN, outer ghosts, interpolation, puncture values, Psi4 (flat-space null, tetrad orthonormality, linearised plane wave, spin-weight -2 harmonics to l = 4: analytic values and orthonormality), horizon finder (Theta signs, R = 2M) |
+| `unit` | stencils exact on polynomials, block sizes, ADM to BSSN, outer ghosts, interpolation, puncture values, Psi4 (flat-space null, tetrad orthonormality, linearised plane wave, spin-weight -2 harmonics to l = 4: analytic values and orthonormality), horizon finder (Theta signs, R = 2M), Bowen-York (hand-computed Atilde, tracefree/transverse, psi^-6 convention vs adm_to_bssn, u-solve convergence and Hamiltonian-violation reduction) |
 | `wave_convergence` | wave equation error drops about 16x per halving of dx (4th order) |
 | `parallel_match` | serial and parallel (1x1, 2x2, 4x2, 3x2) give identical fields: wave, gauge wave, noisy flat space, black hole |
 | `gauge_wave_convergence` | 1D gauge wave error and Hamiltonian constraint converge at 4th order |
@@ -234,6 +237,38 @@ the parameters in `docs/design.md`, section 7. It has not been
 verified yet — the unit tests are written but not run, and the
 single-puncture R = 2M check and the head-on common-horizon time
 still need to be run.
+
+### Spinning and orbiting black holes (Bowen-York)
+
+So far every black hole has been at rest with no spin. `bh_momentum`
+and `bh_spin` give each puncture linear momentum and spin (Bowen-York
+data): the extrinsic curvature is the Bowen-York tensor, and because
+K_ij is then nonzero, the conformal factor psi = psi_BL + u is solved
+for (Brandt & Bruegmann puncture method, red-black SOR) instead of
+using the Brill-Lindquist psi, which would violate the Hamiltonian
+constraint. In BSSN variables that is At_ij = psi^(-6) Atilde_ij (see
+`docs/design.md`, section 6.1 for the derivation and the two
+conventions in the literature). The spin is bounded by |S| / M^2 < 1,
+and the u-solve is serial-only in this version — run these with 1 rank:
+
+```bash
+OMP_NUM_THREADS=8 mpirun -np 1 --bind-to none build/bssn_mpi params/spinning_puncture.par
+OMP_NUM_THREADS=8 mpirun -np 1 --bind-to none build/bssn_mpi params/orbital.par
+```
+
+`params/spinning_puncture.par` is one hole of mass 1 with spin a = 0.5
+along z (same grid as `single_puncture.par`); its horizon radius
+should stay near 2M, and unlike the non-spinning case its Psi4 has
+nonzero m != 0 modes. `params/orbital.par` is two 0.5 M holes, 3 M
+apart, with opposite tangential momenta P = 0.144337567 — the Newtonian
+circular-orbit estimate P = mu sqrt(M / d) — so they orbit instead of
+falling straight together. That estimate is approximate (bare masses,
+no post-Newtonian corrections, no inspiral), so the orbit drifts
+inward and is not exactly circular. The implementation is in
+`src/physics/bssn/initial_data/puncture.*` (formulas, the u-solve and
+its tolerance in `puncture.h`), and the parameters in `docs/design.md`,
+section 7. It has not been verified yet — the unit tests are written
+but not run, and no spinning or orbital run has been run.
 
 ## Code layout
 
