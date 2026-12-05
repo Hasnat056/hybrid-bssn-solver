@@ -171,7 +171,7 @@ The layout is unchanged: one contiguous array per variable (structure of arrays)
 
 ### 5.2 Variables (BSSN, storage order)
 
-`chi, gt11, gt12, gt13, gt22, gt23, gt33, At11, At12, At13, At22, At23, At33, trK, Gt1, Gt2, Gt3, alpha, beta1, beta2, beta3, B1, B2, B3` (24 in all). Second derivatives are needed for `chi`, the 6 `gt`, `alpha` and the 3 `beta` (11 variables).
+`chi, gt11, gt12, gt13, gt22, gt23, gt33, trK, At11, At12, At13, At22, At23, At33, Gt1, Gt2, Gt3, alpha, beta1, beta2, beta3, B1, B2, B3` (24 in all). Second derivatives are needed for `chi`, the 6 `gt`, `alpha` and the 3 `beta` (11 variables). (Corrected 2026-12-05: the previous version listed `trK` after `At33` (index 13); the generated header `src/physics/bssn/generated/bssn_kernels.h` puts `trK` at index 7, before `At11`.)
 
 ### 5.3 Output files (in `out_dir`)
 
@@ -243,6 +243,8 @@ The puncture moves with velocity −beta^i at its position. After each full time
 4. x_p ← x_p − dt beta(x_p).
 
 This is a first-order (Euler) update. It is enough for tier 2, where the puncture stays at the origin. For tier 3, if the measured track turns out too rough, the update can be moved inside the RK4 stages without changing any other module.
+
+Reporting (fixed 2026-12-05, H4): `norms.csv` reports the *post-move* position, so a row pairs time t_s with the position at t_s. The probe values in the same row (alpha, chi) were measured at the *pre-move* position, because they were interpolated before the move. If a tracked point has no owning block, the tracker aborts instead of silently reporting zeros for it.
 
 The ghost fill in step 1 is an extra halo exchange per step, which is about 1 in 5 of all exchanges. It is only done when there are tracked points, so tier 1 timing is not affected.
 
@@ -322,5 +324,5 @@ The design already leaves room for these:
 
 - **Weighted decomposition (iteration 2):** `make_block` takes per-rank sizes instead of an even split. Only `decomp.cpp` changes.
 - **Faster kernel (iteration 2):** changes stay inside `physics/bssn/bssn.cpp`, `point_derivs.*` and the code generator.
-- **Two punctures (iteration 3):** these need only parameter changes, since `puncture.*` and the tracker already handle a list.
+- **Two punctures (iteration 3):** these need only parameter changes, since `puncture.*` and the tracker already handle a list. (Note, 2026-12-05: this is already implemented — `params/head_on.par`, `scripts/horizon.py`, `scripts/render.py`/`render_stream.py` and the README collision results exist; only Psi4 extraction below is still outstanding for tier 3.)
 - **Psi4 extraction (iteration 3):** a new `physics/bssn/psi4.*`. It reports its values through `probe` or `norms`.

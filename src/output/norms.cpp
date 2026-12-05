@@ -29,6 +29,14 @@ bool NormsFile::record(int step, double t, const std::vector<NormEntry>& local, 
     mx[q] = m;
     if (!std::isfinite(l2[q]) || !std::isfinite(mx[q])) finite = false;
   }
+  // H3: the probe/extra columns (tracked-point positions, p0_alpha,
+  // p0_chi, ...) used to be written without any finiteness check, so a
+  // NaN lapse at a puncture with finite constraints elsewhere ran to
+  // completion. The extras are already the same on every rank (they come
+  // from a global sum in the tracker), so a plain local check is enough
+  // and every rank still gets the same answer.
+  for (size_t q = 0; q < extra.size(); ++q)
+    if (!std::isfinite(extra[q])) finite = false;
   if (par::rank() == 0) {
     if (!header_done_) {
       std::fprintf(f_, "step,time");

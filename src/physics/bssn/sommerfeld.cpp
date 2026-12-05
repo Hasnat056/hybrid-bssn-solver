@@ -18,6 +18,17 @@ static void sommerfeld_point(const Block& b, const Fields& f, Fields& r, int i, 
   const double x[3] = {b.x(0, i), b.x(1, j), b.x(2, k)};
   const double rad = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
   const fd::idx_t p = b.idx(i, j, k);
+  if (!(rad > 1e-12)) {
+    // H2, last-resort guard: the Sommerfeld condition divides by r, so a
+    // boundary point exactly at the origin would give NaN RHS on the
+    // first step. The Simulation constructor already rejects a box with
+    // an outer face through the origin, so this should not happen; if it
+    // does (e.g. a tracked puncture moved the origin, or a future caller
+    // builds a box differently), freeze this single point (RHS 0)
+    // instead of poisoning the whole run with NaN.
+    for (int v = 0; v < NV; ++v) r.var(v)[p] = 0.0;
+    return;
+  }
   for (int v = 0; v < NV; ++v) {
     const double* fv = f.var(v);
     double xdf = 0;  // x^i d_i f

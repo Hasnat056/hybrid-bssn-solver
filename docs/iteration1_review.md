@@ -35,4 +35,4 @@ In order of importance:
 4. **Weighted decomposition:** a per-rank speed factor in `make_block`, measured from a short calibration run on each laptop.
 5. **Runs across the three laptops over WiFi:** strong scaling on the black hole, with the compute and communication split from `timings.csv`.
 
-Tier 3 (head-on collision and Psi4) follows in iteration 3, as planned in the requirements.
+Tier 3 (head-on collision and Psi4) follows in iteration 3, as planned in the requirements. (Note, 2026-12-05: the head-on collision run itself — `params/head_on.par`, the movies and the horizon estimate — is already implemented; Psi4 extraction is what still follows.)

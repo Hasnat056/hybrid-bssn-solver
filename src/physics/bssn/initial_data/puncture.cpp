@@ -10,6 +10,9 @@ namespace bssn {
 Punctures read_punctures(const Params& p) {
   Punctures bh;
   bh.mass = p.list("bh_mass", {1.0});
+  for (double m : bh.mass)
+    if (!std::isfinite(m) || !(m > 0))
+      par::abort("bh_mass must be > 0, got " + std::to_string(m));
   auto xyz = p.list("bh_pos", {0, 0, 0});
   if (xyz.size() != 3 * bh.mass.size()) par::abort("bh_pos needs 3 numbers for each mass in bh_mass");
   for (size_t a = 0; a < bh.mass.size(); ++a) bh.pos.push_back({xyz[3 * a], xyz[3 * a + 1], xyz[3 * a + 2]});

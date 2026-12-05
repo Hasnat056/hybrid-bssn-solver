@@ -11,7 +11,7 @@ The project is done in iterations. Iteration 1 is planned in full here, in a wat
 
 ## 2. Background and scope
 
-The solver evolves Einstein's equations in the BSSN form, using the chi version of the conformal factor, 4th-order finite differences in space and classic RK4 in time. The 3D grid is split into blocks, one per MPI process, and OpenMP threads share the work inside each block. The method itself is explained in `BSSN_Solver_Background_and_Approach.html`.
+The solver evolves Einstein's equations in the BSSN form, using the chi version of the conformal factor, 4th-order finite differences in space and classic RK4 in time. The 3D grid is split into blocks, one per MPI process, and OpenMP threads share the work inside each block. The method itself is explained in `BSSN_Solver_Background_and_Approach.html`. (Note, 2026-12-05: that file is not in this repository, so this citation cannot be followed from the repo as it stands.)
 
 The machines are three laptops on WiFi:
 
@@ -112,7 +112,7 @@ Change in v1.1 (during implementation): AC8 and AC9 first used the box [-16M, 16
 These are left for later iterations, but the design must not block them:
 
 - **Iteration 2:** a faster BSSN kernel; runs across the three laptops; block sizes weighted by each laptop's speed; build notes for Ubuntu and macOS.
-- **Iteration 3:** the head-on collision (tier 3), with two punctures, gravitational wave extraction (Psi4) and an apparent horizon estimate.
+- **Iteration 3:** the head-on collision (tier 3), with two punctures, gravitational wave extraction (Psi4) and an apparent horizon estimate. (Note, 2026-12-05: the head-on collision itself — two punctures in `params/head_on.par`, the movies and the horizon estimate in `scripts/` — is already implemented; Psi4 extraction is the part still outstanding.)
 - **Iteration 4:** final timing study and the report.
 
 Things we do not plan to do at all: mesh refinement, GPU code, checkpoint and restart. If a long run fails it is simply started again.
