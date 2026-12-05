@@ -1,0 +1,68 @@
+# Wave-zone head-on collision: the same two equal black holes as
+# params/head_on.par (m = 0.5 each, total M = 1, 3 M apart, at rest),
+# but on a bigger box so the Psi4 extraction spheres sit in the wave
+# zone instead of the near zone. head_on.par's box is [-8, 8]^3 with
+# radii 4, 5, 6 M; here the box is [-12, 12]^3 with radii 8, 9, 10 M.
+#
+# Grid and cost
+# -------------
+# n = 100 on [-12, 12]^3 gives dx = 24/99 M, about 0.242 M -- the
+# tier-2 resolution (single_puncture.par uses dx = 16/63 M, about
+# 0.254 M). The AC8 lesson was that dx about 0.5 M does not resolve
+# the hole, so the box was grown by adding points, not by coarsening
+# dx. 100^3 = 1.0M points (head_on.par: 128^3 = 2.1M).
+#
+# Cost estimate (NOT measured -- this file has not been run): with
+# cfl = 0.25 the step is dt = 0.25 * dx = 0.0606 M, so t_end = 30
+# needs about 495 steps. At the serial rate quoted in
+# docs/iteration1_review.md (about 1.8 microseconds per grid point
+# per RK4 stage, 4 stages per step) that is roughly
+# 1.0e6 * 495 * 4 * 1.8e-6 s, about 1 hour serial, plus Psi4
+# extraction at 31 diagnostic steps (sphere samples only: cheap)
+# and the horizon finder. The full head_on.par run costs about 4x
+# this by the same estimate (2.1M points, dx = 0.126 M, about 952
+# steps). On MPI ranks the wall time falls with the rank count;
+# the weighted decomposition (rank_weights, P3) exists for the
+# unequal laptops.
+#
+# The three radii (8, 9, 10 M) are what the 1/r extrapolation in
+# scripts/plot_psi4.py needs: with 3 radii it fits
+# r*Psi4 = a0 + a1/r + a2/r^2 and reports a0, the r -> infinity
+# waveform. Each radius fits with the extraction margin rule
+# (radius + 4*dx < distance from the centre to the nearest face:
+# 10 + 0.97 = 10.97 < 12).
+#
+# Snapshots: out_every = 50 (not 10 as in head_on.par) -- at 100^3
+# one snapshot of the 17 saved variables is about 68 MB, so 10
+# snapshots over the run is about 680 MB; out_every = 10 would be
+# about 3.4 GB.
+physics      = bssn
+bssn_test    = puncture
+bh_mass      = 0.5 0.5
+bh_pos       = -1.5 0 0   1.5 0 0
+lapse        = 1+log
+shift        = gammadriver
+shift_advect = 1
+eta          = 2.0
+ko_sigma     = 0.1
+chi_floor    = 1e-6
+r_mask       = 1.0
+n            = 100 100 100
+lower        = -12 -12 -12
+upper        = 12 12 12
+periodic     = 0 0 0
+cfl          = 0.25
+t_end        = 30
+diag_every   = 10
+# Psi4 extraction, wave zone: radii 8, 9, 10 M, l = 2..4 modes
+# (psi4_lmax = 4, the Psi4 extension). The extrapolated r -> infinity
+# waveform comes from scripts/plot_psi4.py --extrapolate.
+psi4_enable  = 1
+psi4_radii   = 8 9 10
+psi4_lmax    = 4
+# Apparent-horizon finder: same as head_on.par.
+horizon_enable = 1
+out_every    = 50
+out_vars     = alpha beta1 beta2 chi gt11 gt12 gt13 gt22 gt23 gt33 At11 At12 At13 At22 At23 At33 trK
+out_single   = 1
+out_dir      = runs/head_on_wave

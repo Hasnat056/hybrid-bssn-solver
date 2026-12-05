@@ -31,6 +31,10 @@ diag_every   = 10
 # default in every other parameter file.
 psi4_enable  = 1
 psi4_radii   = 4 5 6
+# Apparent-horizon finder (iteration 3): one sphere search per puncture
+# plus the global chi-level search, at every diagnostic step, writing
+# horizon.csv. Off by default in every other parameter file.
+horizon_enable = 1
 out_every    = 10
 out_vars     = alpha beta1 beta2 chi gt11 gt12 gt13 gt22 gt23 gt33 At11 At12 At13 At22 At23 At33 trK
 out_single   = 1

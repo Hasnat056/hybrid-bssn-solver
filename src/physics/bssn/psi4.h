@@ -1,10 +1,11 @@
-// Psi4 gravitational-wave extraction (iteration 3, design.md section 11).
+// Psi4 gravitational-wave extraction (iteration 3, design.md section 11;
+// extended to l = 2..psi4_lmax in the Psi4 extension, 2026-12-05).
 //
 // What it computes
 // ----------------
 // At each extraction sphere (radius R about psi4_centre, inside the grid)
 // Psi4 is evaluated on the sphere and projected onto spin-weight -2
-// spherical harmonics _{-2}Y_lm, l = 2 only:
+// spherical harmonics _{-2}Y_lm, l = 2..psi4_lmax (2..4):
 //
 //   Psi4_lm(t) = int Psi4(t, theta, phi) * conj(_{-2}Y_lm(theta, phi)) dOmega
 //
@@ -43,9 +44,28 @@
 // samples it owns; the driver sums the partial integrals over ranks
 // (par::sum) and rank 0 writes psi4.csv.
 //
+// Spin-weight -2 harmonics
+// -------------------------
+// The harmonics are evaluated from the Wigner small-d matrix (see
+// psi4.cpp): _{-2}Y_lm = sqrt((2l+1)/4pi) d^l_{m,2}(theta) e^{i m phi},
+// with the phase convention fixed by the l = 2 closed forms below, which
+// the general formula reproduces term by term. For l = 2 the extractor
+// still calls those closed forms directly, so l = 2 results are
+// bit-identical to the pre-extension code; l >= 3 uses the general
+// Wigner-d sum. The sphere quadrature scales with lmax (see the
+// extractor): N_theta = 4*lmax + 8 Gauss-Legendre nodes and
+// N_phi = 8*lmax + 16 uniform phi points, which is 16 x 32 at lmax = 2
+// (unchanged) and 24 x 48 at lmax = 4. The exactness thresholds are
+// N_theta >= lmax + 1 (a Gauss-Legendre rule with N nodes integrates
+// polynomials in cos theta up to degree 2N - 1 exactly, and the
+// harmonic products have degree at most 2*lmax) and
+// N_phi >= 2*lmax + 1 (the trapezoidal rule on a periodic function
+// integrates Fourier modes up to |m| = 2*lmax exactly when
+// N_phi > 2*lmax); the chosen numbers exceed both with margin.
+//
 // Limitations, stated plainly
 // ----------------------------
-// - Only l = 2 modes are implemented (m = -2..2). psi4_lmax > 2 aborts.
+// - Modes above lmax = 4 are not implemented (psi4_lmax must be 2..4).
 // - The extraction spheres must fit inside the grid (r < distance from
 //   the centre to the nearest outer face, minus a few grid spacings for
 //   the interpolation stencil). For params/head_on.par the box is
@@ -74,14 +94,21 @@ struct Psi4Config {
   bool enabled = false;
   double centre[3] = {0.0, 0.0, 0.0};
   std::vector<double> radii = {5.0};
-  int lmax = 2;  // only l = 2 is implemented
+  int lmax = 2;  // modes l = 2..lmax, lmax must be 2..4
 };
 
 Psi4Config read_psi4(const Params& p);
 
-// The (l, m) modes extracted, in order: (2,-2), (2,-1), (2,0), (2,1),
-// (2,2). lmax must be 2.
+// The (l, m) modes extracted, in order: l ascending, m ascending within
+// each l, i.e. (2,-2)..(2,2), (3,-3)..(3,3), (4,-4)..(4,4) at lmax = 4.
+// lmax must be 2..4. At lmax = 2 this is exactly the old list.
 std::vector<std::pair<int, int>> psi4_modes(int lmax);
+
+// conj(_{-2}Y_lm(theta, phi)), for 2 <= l <= 4, |m| <= l, from the
+// Wigner small-d sum (see psi4.cpp). For l = 2 this calls the closed
+// forms used since the first Psi4 implementation, so l = 2 values are
+// bit-identical to before. Exposed for the unit tests.
+std::complex<double> conj_spin_weighted_harmonic(int l, int m, double ct, double st, double phi);
 
 // Column names of psi4.csv (after step, time), two per (radius, mode):
 // psi4_r5.00_l2m0_re, psi4_r5.00_l2m0_im, ...
@@ -121,7 +148,9 @@ class Psi4Extractor {
 
  private:
   Psi4Config cfg_;
-  // Gauss-Legendre nodes (cos theta) and weights, NTHETA points.
+  // Gauss-Legendre nodes (cos theta) and weights, N_theta points, and
+  // N_phi uniform phi points. Both scale with lmax (see the header
+  // comment); at lmax = 2 they are 16 and 32, as before.
   std::vector<double> gl_x_, gl_w_;
   int nphi_ = 32;
 };

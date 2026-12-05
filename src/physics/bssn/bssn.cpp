@@ -20,6 +20,7 @@
 #include "mesh/interp.h"
 #include "physics/bssn/algebraic.h"
 #include "physics/bssn/generated/bssn_kernels.h"
+#include "physics/bssn/horizon.h"
 #include "physics/bssn/initial_data/flat_noise.h"
 #include "physics/bssn/initial_data/gauge_wave.h"
 #include "physics/bssn/initial_data/pulse.h"
@@ -80,6 +81,10 @@ class Bssn : public Physics {
     // Psi4 extraction (iteration 3): off by default, so existing runs
     // are bit-identical; enabled in params/head_on.par.
     psi4_ = Psi4Extractor(read_psi4(p));
+    // Apparent-horizon finder (iteration 3): off by default, so
+    // existing runs are bit-identical; enabled in
+    // params/single_puncture.par and params/head_on.par.
+    horizon_ = read_horizon(p);
   }
 
   std::string name() const override { return "bssn"; }
@@ -238,6 +243,22 @@ class Bssn : public Physics {
     return out;
   }
 
+  // ---- Apparent-horizon finder
+
+  HorizonParams horizon_params() const override {
+    HorizonParams hp;
+    hp.enabled = horizon_.enabled;
+    hp.rmax = horizon_.rmax;
+    hp.chi_max = horizon_.chi_max;
+    hp.chi_width = horizon_.chi_width;
+    hp.method = horizon_.method;
+    return hp;
+  }
+  std::vector<double> horizon_values(const Block& b, const Fields& f,
+                                     const std::vector<Point>& tracked) const override {
+    return horizon_.enabled ? horizon_partial_bins(b, f, horizon_, tracked) : std::vector<double>{};
+  }
+
   // ---- Psi4 extraction
 
   std::vector<std::string> psi4_names() const override {
@@ -282,6 +303,7 @@ class Bssn : public Physics {
   std::string test_;
   GaugeParams gauge_{};
   Psi4Extractor psi4_{Psi4Config{}};
+  HorizonConfig horizon_;
   double sigma_ = 0, chi_floor_ = 1e-6;
   GaugeWave gw_;
   double noise_amp_ = 0;

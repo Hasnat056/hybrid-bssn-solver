@@ -112,7 +112,7 @@ ctest --test-dir build -L fast                  # without the slow robust stabil
 
 | Test | What it checks |
 |---|---|
-| `unit` | stencils exact on polynomials, block sizes, ADM to BSSN, outer ghosts, interpolation, puncture values, Psi4 (flat-space null, tetrad orthonormality, linearised plane wave) |
+| `unit` | stencils exact on polynomials, block sizes, ADM to BSSN, outer ghosts, interpolation, puncture values, Psi4 (flat-space null, tetrad orthonormality, linearised plane wave, spin-weight -2 harmonics to l = 4: analytic values and orthonormality), horizon finder (Theta signs, R = 2M) |
 | `wave_convergence` | wave equation error drops about 16x per halving of dx (4th order) |
 | `parallel_match` | serial and parallel (1x1, 2x2, 4x2, 3x2) give identical fields: wave, gauge wave, noisy flat space, black hole |
 | `gauge_wave_convergence` | 1D gauge wave error and Hamiltonian constraint converge at 4th order |
@@ -129,6 +129,7 @@ Helper scripts:
 - `scripts/animate.py RUN --mode line|slice --var alpha --out x.mp4`: animation of a run saved with `out_every > 0`.
 - `scripts/render_stream.py RUN FRAMES [--delete]`: 3D and slice movies drawn while the run is going (uses `render3d.py`, `render.py`, `horizon.py`).
 - `scripts/plot_psi4.py RUN [--mode 2,0] [--radii 4 5 6] [--out psi4.png]`: Psi4 modes from `psi4.csv`, plus an approximate strain from double time integration (see the script header for what "approximate" means).
+- `scripts/plot_horizon.py RUN [--out horizon.png]`: irreducible mass and areal radius against time from `horizon.csv`, with error bands, and the common-horizon formation time.
 - `scripts/run_single_pc.sh`: timing sweep on the black hole; `scripts/speedup.py` turns it into S(p) and E(p).
 
 ### Demo animations
@@ -161,9 +162,12 @@ step the solver reconstructs the ADM metric and extrinsic curvature
 from the BSSN variables, builds the Weyl electric and magnetic parts,
 and evaluates Psi4 = (E_ij - i B_ij) conj(m)^i conj(m)^j on spheres
 about the origin, projected onto spin-weight -2 spherical harmonics
-(l = 2, m = -2..2). The result is written to `psi4.csv` in the run
-directory (columns `psi4_r<R>_l2m<m>_re/im`, one pair per radius and
-mode), and `scripts/plot_psi4.py` turns it into a waveform plot:
+(l = 2..`psi4_lmax`, lmax 2..4; the harmonics come from the Wigner
+small-d sum, with the original l = 2 closed forms kept for l = 2 so
+l = 2 output is unchanged). The result is written to `psi4.csv` in
+the run directory (columns `psi4_r<R>_l<l>m<m>_re/im`, one pair per
+radius and mode), and `scripts/plot_psi4.py` turns it into a waveform
+plot:
 
 ```bash
 OMP_NUM_THREADS=8 mpirun -np 1 --bind-to none build/bssn_mpi params/head_on.par
@@ -174,15 +178,61 @@ Extraction is off by default (`psi4_enable = 0`); it is enabled in
 `params/head_on.par` with radii 4, 5, 6 M. Two limits to keep in mind:
 the box is only [-8, 8]^3, so those radii are in the near zone, not
 the wave zone — quote them with their radius, not as an asymptotic
-waveform — and the strain panel in the plot is a double trapezoidal
-integration with linear detrending, labelled approximate: it shows
-the merger burst and ringdown shape, but for a publication-quality
-strain use fixed-frequency integration and check stability across
-radii. The implementation is in `src/physics/bssn/psi4.*` (formulas
-and convention in `psi4.h`), the output in `src/output/psi4_file.*`,
+waveform. For the wave zone use `params/head_on_wave.par` (box
+[-12, 12]^3, 100^3, radii 8, 9, 10 M, lmax = 4) and
+`--extrapolate`, which fits r*Psi4 vs 1/r across the radii and plots
+the r -> infinity waveform alongside the finite-radius curves.
+The strain panel is now fixed-frequency integration (Reisswig &
+Pollney) by default: it divides the FFT of Psi4 by -(2 pi f)^2 with
+a low-frequency cutoff f0 (default 0.2 x the peak frequency of Psi4,
+overridable with `--f0`); check the strain is stable by re-running
+with f0 doubled and halved. The old double trapezoidal integration
+is still there behind `--strain approx`, labelled approximate. The
+implementation is in `src/physics/bssn/psi4.*` (formulas and
+convention in `psi4.h`), the output in `src/output/psi4_file.*`,
 and the parameters in `docs/design.md`, section 7. It has not been
 verified yet — the flat-space and gauge-wave null tests, the
 plane-wave sign check in the unit tests, and the head-on waveform
+still need to be run, as do the extension's new tests (harmonics
+orthonormality, FFI on a synthetic sinusoid, 1/r extrapolation)
+and the wave-zone run.
+
+### Apparent horizons (in code)
+
+The horizon used to be only a Python estimate from saved snapshots
+(`scripts/horizon.py`). The solver now finds it itself, at every
+diagnostic step, from the expansion Theta = D_i s^i - K + K_ij s^i s^j
+computed with the same 4th-order derivatives the RHS uses. It searches
+coordinate spheres about each tracked puncture and, globally, levels
+of chi (the surfaces that follow the holes through the merger), and
+writes `horizon.csv` with one row per found surface: coordinate and
+areal radius, area, irreducible mass M_irr = R/2, the Theta slope at
+the crossing, and three separate error components on the radius
+(interpolation, bin width, 4th- vs 2nd-order discretisation) with
+their quadrature sum and the propagated errors on R and M_irr:
+
+```bash
+OMP_NUM_THREADS=8 mpirun -np 1 --bind-to none build/bssn_mpi params/head_on.par
+python scripts/plot_horizon.py runs/head_on --out runs/head_on/horizon.png
+```
+
+The plot shows M_irr(t) and R(t) per surface with error bands, and
+marks when the common horizon ("chi" surface) first appears — the
+reference numbers from the Python finder are two horizons of ~0.53–0.56
+each before the merger and a common horizon near t = 11 M with mass
+~0.97–0.99. Two differences from the Python finder to know about: the
+in-code chi search averages Theta over each shell where the script
+takes the median (no points are masked — masking near a puncture
+would delete the shells where the crossing lives), and the chi surface
+is reported as one surface, not split into one piece per hole; per-piece
+masses are still a job for `scripts/horizon.py`. The finder is off by
+default (`horizon_enable = 0`); it is enabled in
+`params/single_puncture.par` and `params/head_on.par`. The
+implementation is in `src/physics/bssn/horizon.*` (formulas and error
+bars in `horizon.h`), the output in `src/output/horizon_file.*`, and
+the parameters in `docs/design.md`, section 7. It has not been
+verified yet — the unit tests are written but not run, and the
+single-puncture R = 2M check and the head-on common-horizon time
 still need to be run.
 
 ## Code layout

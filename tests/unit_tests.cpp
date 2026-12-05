@@ -13,6 +13,7 @@
 #include "mesh/interp.h"
 #include "physics/bssn/adm.h"
 #include "physics/bssn/generated/bssn_kernels.h"
+#include "physics/bssn/horizon.h"
 #include "physics/bssn/initial_data/puncture.h"
 #include "physics/bssn/point_derivs.h"
 #include "physics/bssn/psi4.h"
@@ -279,10 +280,80 @@ static void test_psi4() {
   // Mode list and column names.
   {
     check(psi4_modes(2).size() == 5, T, "l = 2 must have 5 modes");
+    check(psi4_modes(3).size() == 12, T, "lmax = 3 must have 5 + 7 modes");
+    check(psi4_modes(4).size() == 21, T, "lmax = 4 must have 5 + 7 + 9 modes");
+    check(psi4_modes(4).front() == std::pair<int, int>(2, -2), T, "first mode must be (2,-2)");
+    check(psi4_modes(4).back() == std::pair<int, int>(4, 4), T, "last mode at lmax = 4 must be (4,4)");
     Psi4Config cfg;
     cfg.radii = {4.0, 5.0};
     check(psi4_column_names(cfg).size() == 20, T, "2 radii x 5 modes x (re, im) must be 20 columns");
     check(psi4_column_names(cfg)[4] == "psi4_r4.00_l2m0_re", T, "column name format");
+    cfg.lmax = 4;
+    check(psi4_column_names(cfg).size() == 84, T, "lmax = 4: 2 radii x 21 modes x (re, im) must be 84 columns");
+    check(psi4_column_names(cfg)[4] == "psi4_r4.00_l2m0_re", T, "l = 2 block must come first, unchanged");
+    check(psi4_column_names(cfg).back() == "psi4_r5.00_l4m4_im", T, "last column at lmax = 4");
+  }
+
+  // Higher modes: analytic values of conj(_{-2}Y_lm) at theta = pi/2
+  // (ct = 0, st = 1, phi = 0), from the Wigner-d formula in psi4.cpp.
+  // These are exact identities, so the tolerance is 1e-12; the
+  // orthonormality check below is the one with a quadrature tolerance.
+  {
+    const double pi = std::acos(-1.0);
+    // (2,0): sqrt(15/32pi) (the old closed form, unchanged).
+    check(close(conj_spin_weighted_harmonic(2, 0, 0.0, 1.0, 0.0).real(), std::sqrt(15.0 / (32.0 * pi)), 1e-12),
+          T, "l=2 m=0 harmonic value at theta=pi/2");
+    // (3,3): d^3_{3,2}(pi/2) = -sqrt(6)/8, so the value is
+    // -sqrt(7/4pi) * sqrt(6)/8 = -sqrt(42)/(16 sqrt(pi)).
+    check(close(conj_spin_weighted_harmonic(3, 3, 0.0, 1.0, 0.0).real(), -std::sqrt(42.0) / (16.0 * std::sqrt(pi)),
+                1e-12),
+          T, "l=3 m=3 harmonic value at theta=pi/2");
+    check(std::fabs(conj_spin_weighted_harmonic(3, 3, 0.0, 1.0, 0.0).imag()) < 1e-14, T,
+          "l=3 m=3 harmonic must be real at phi=0");
+    // (3,0): d^3_{0,2}(pi/2) = 0 (proportional to cos theta).
+    check(std::fabs(conj_spin_weighted_harmonic(3, 0, 0.0, 1.0, 0.0).real()) < 1e-14, T,
+          "l=3 m=0 harmonic must vanish at theta=pi/2");
+    // (4,0): d^4_{0,2}(pi/2) = -sqrt(10)/128, so the value is
+    // -sqrt(9/4pi) * sqrt(10)/128 = -3 sqrt(10)/(256 sqrt(pi)).
+    check(close(conj_spin_weighted_harmonic(4, 0, 0.0, 1.0, 0.0).real(),
+                -3.0 * std::sqrt(10.0) / (256.0 * std::sqrt(pi)), 1e-12),
+          T, "l=4 m=0 harmonic value at theta=pi/2");
+    // l = 2 still goes through the old closed forms: the values above
+    // for (2,0) and the column-name check are the bit-identity check
+    // by construction (conj_spin_weighted_harmonic dispatches l = 2
+    // to the original function, and the extractor uses 16 x 32
+    // quadrature at lmax = 2, exactly as before).
+  }
+
+  // Higher modes: orthonormality, int conj(Y_lm) Y_l'm' dOmega = delta.
+  // Midpoint rule on a 120 x 240 theta/phi grid; the tolerance is the
+  // quadrature error of that grid (the analytic values above are the
+  // exact checks). Y = conj(conj(Y)).
+  {
+    const int nth = 120, nph = 240;
+    const double dth = std::acos(-1.0) / nth, dph = 2.0 * std::acos(-1.0) / nph;
+    auto inner = [&](int l1, int m1, int l2, int m2) {
+      std::complex<double> s(0, 0);
+      for (int it = 0; it < nth; ++it) {
+        const double th = (it + 0.5) * dth, ct = std::cos(th), st = std::sin(th);
+        for (int ip = 0; ip < nph; ++ip) {
+          const double ph = (ip + 0.5) * dph;
+          const std::complex<double> a = conj_spin_weighted_harmonic(l1, m1, ct, st, ph);
+          const std::complex<double> b = std::conj(conj_spin_weighted_harmonic(l2, m2, ct, st, ph));
+          s += a * b * st * dth * dph;
+        }
+      }
+      return s;
+    };
+    for (const auto& lm : psi4_modes(4)) {
+      const auto v = inner(lm.first, lm.second, lm.first, lm.second);
+      check(close(v.real(), 1.0, 2e-3) && std::fabs(v.imag()) < 2e-3, T, "harmonic norm != 1");
+    }
+    const std::pair<int, int> off[][2] = {{{2, 0}, {3, 0}}, {{2, 2}, {4, 2}}, {{3, 1}, {3, -1}}, {{4, 0}, {2, 0}}};
+    for (const auto& pr : off) {
+      const auto v = inner(pr[0].first, pr[0].second, pr[1].first, pr[1].second);
+      check(std::fabs(v.real()) < 2e-3 && std::fabs(v.imag()) < 2e-3, T, "harmonics not orthogonal");
+    }
   }
 
   // Linearised plane wave, amplitude 1e-3 (nonlinear corrections ~1e-6).
@@ -325,6 +396,136 @@ static void test_psi4() {
   }
 }
 
+// ---- apparent horizon ---------------------------------------------------
+//
+// NOTE: these tests are written, not run (build-only scope, 2026-12-05;
+// the user verifies). Tolerances below are deliberately loose where
+// the number is a property of the discretised data rather than an
+// exact identity: the user should tighten them once the first run
+// shows what the finder actually returns.
+static void test_horizon() {
+  using namespace bssn;
+  const char* T = "horizon";
+  const double centre[3] = {0, 0, 0};
+
+  // Flat space: Theta = 2/r on a sphere (div s = 2/r, K = 0), no
+  // horizon anywhere; the chi level function is constant, so its
+  // Theta is undefined (NaN).
+  {
+    double u[NV] = {0}, d1[3 * NV] = {0}, d2[6 * N_D2] = {0};
+    const double flat[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, zero[3][3] = {{0}}, beta[3] = {0, 0, 0};
+    adm_to_bssn(flat, zero, 1.0, beta, u);
+    const double x[3] = {5, 0, 0};
+    check(close(theta_at_point(u, d1, d2, x, centre, 0), 0.4, 1e-12), T, "flat sphere Theta != 2/r");
+    check(std::isnan(theta_at_point(u, d1, d2, x, centre, 1)), T, "flat chi Theta should be NaN (d chi = 0)");
+    check(std::isnan(theta_at_point(u, d1, d2, centre, centre, 0)), T, "sphere Theta at r = 0 should be NaN");
+  }
+
+  // 2nd-order derivatives: exact on quadratics (centred 2nd order is).
+  {
+    Block b = serial_block(12, -0.6, 0.5);
+    Fields f(NV, b.npts);
+    fill_all(b, f.var(0), [](double x, double, double) { return x * x; });
+    const Stencil st(b, 0.0);
+    const int ii = NG + 5, jj = NG + 5, kk = NG + 5;  // x = -0.6 + 8*0.1 = 0.2
+    const fd::idx_t p = b.idx(ii, jj, kk);
+    double u[NV], d1[3 * NV], d2[6 * N_D2];
+    values_and_d1_2nd(f, p, st, u, d1);
+    second_derivs_2nd(f, p, st, d2);
+    check(close(d1[3 * 0 + 0], 0.4, 1e-12), T, "2nd-order d1 of x^2 != 2x");
+    check(close(d2[6 * 0 + 0], 2.0, 1e-12), T, "2nd-order d2 of x^2 != 2");
+    check(std::fabs(d2[6 * 0 + 1]) < 1e-12, T, "2nd-order d11 of x^2 != 0");
+  }
+
+  // Bin layout sizes for dx = 0.25, one centre.
+  {
+    HorizonConfig cfg;
+    const double dx[3] = {0.25, 0.25, 0.25};
+    const HorizonBinLayout lay = horizon_bin_layout(cfg, dx, 1);
+    check(lay.nb_r == 23, T, "sphere bins for rmax 3, dx 0.25 should be 23");
+    check(lay.nb_c == 139, T, "chi bins for chi_max 0.7, width 0.005 should be 139");
+    check(lay.per_order == (23 + 139) * 7, T, "bin layout size");
+  }
+
+  // Single puncture, M = 1, at the origin (Brill-Lindquist, K = 0).
+  // In isotropic coordinates the horizon is at r = M/2 = 0.5, so Theta
+  // is negative inside (r = 0.25) and positive outside (r = 1), and
+  // the areal radius is R = 2M. Block 33^3 on [-4, 4]^3: dx = 0.25,
+  // grid points on multiples of 0.25 (the puncture itself sits on a
+  // grid point here — forbidden in a run, harmless for filling test
+  // data, since Theta is only evaluated away from it).
+  {
+    Block b = serial_block(33, -4.0, 4.0);
+    Fields f(NV, b.npts);
+    Punctures bh;
+    bh.mass = {1.0};
+    bh.pos = {{0.0, 0.0, 0.0}};
+    for (int k = 0; k < b.s[2]; ++k)
+      for (int j = 0; j < b.s[1]; ++j)
+        for (int i = 0; i < b.s[0]; ++i) {
+          double uarr[NV];
+          puncture_point(bh, b.x(0, i), b.x(1, j), b.x(2, k), uarr);
+          const size_t p = b.idx(i, j, k);
+          for (int v = 0; v < NV; ++v) f.var(v)[p] = uarr[v];
+        }
+    const Stencil st(b, 0.0);
+    auto theta_sphere = [&](int ii) {
+      const fd::idx_t p = b.idx(ii, NG + 16, NG + 16);  // y = z = 0
+      double uarr[NV], d1[3 * NV], d2[6 * N_D2];
+      values_and_d1(f, p, st, uarr, d1);
+      second_derivs(f, p, st, d2);
+      const double x[3] = {b.x(0, ii), 0.0, 0.0};
+      return theta_at_point(uarr, d1, d2, x, centre, 0);
+    };
+    check(theta_sphere(NG + 17) < 0, T, "puncture Theta at r = 0.25 should be < 0 (inside)");
+    check(theta_sphere(NG + 20) > 0, T, "puncture Theta at r = 1 should be > 0 (outside)");
+
+    HorizonConfig cfg;
+    cfg.enabled = true;
+    cfg.method = "both";
+    std::vector<Point> centres = {{0.0, 0.0, 0.0}};
+    const std::vector<double> bins = horizon_partial_bins(b, f, cfg, centres);
+    check(bins.size() == 2 * horizon_bin_layout(cfg, b.dx, 1).per_order, T, "partial bins size");
+    const std::vector<HorizonSurface> surfaces = horizon_surfaces_from_bins(bins, cfg, b.dx, centres);
+    const HorizonSurface* s0 = nullptr;
+    const HorizonSurface* chi = nullptr;
+    for (const auto& sf : surfaces) {
+      if (sf.id == "s0") s0 = &sf;
+      if (sf.id == "chi") chi = &sf;
+    }
+    check(s0 != nullptr, T, "sphere finder found no horizon on a single puncture");
+    if (s0) {
+      check(close(s0->R, 2.0, 0.2), T, "single puncture sphere R != 2M (20%)");
+      check(s0->r_h > 0.3 && s0->r_h < 0.8, T, "single puncture r_h outside [0.3, 0.8]");
+      check(std::isfinite(s0->err_r) && s0->err_r < s0->r_h, T, "sphere err_r not finite / larger than r_h");
+      check(std::isfinite(s0->err_R) && std::isfinite(s0->err_M), T, "sphere err_R / err_M not finite");
+    }
+    check(chi != nullptr, T, "chi finder found no horizon on a single puncture");
+    if (chi && s0) check(close(chi->R, s0->R, 0.3), T, "chi and sphere R disagree by > 30%");
+  }
+
+  // Flat space through the whole finder: no surface anywhere.
+  {
+    Block b = serial_block(16, -4.0, 4.0);
+    Fields f(NV, b.npts);
+    for (int k = 0; k < b.s[2]; ++k)
+      for (int j = 0; j < b.s[1]; ++j)
+        for (int i = 0; i < b.s[0]; ++i) {
+          const double flat[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}, zero[3][3] = {{0}}, beta[3] = {0, 0, 0};
+          double uarr[NV];
+          adm_to_bssn(flat, zero, 1.0, beta, uarr);
+          const size_t p = b.idx(i, j, k);
+          for (int v = 0; v < NV; ++v) f.var(v)[p] = uarr[v];
+        }
+    HorizonConfig cfg;
+    cfg.enabled = true;
+    const std::vector<Point> no_centres;
+    const std::vector<double> bins = horizon_partial_bins(b, f, cfg, no_centres);
+    const std::vector<HorizonSurface> surfaces = horizon_surfaces_from_bins(bins, cfg, b.dx, no_centres);
+    check(surfaces.empty(), T, "flat space finder should find no horizon");
+  }
+}
+
 int main() {
   test_fd_exact();
   test_fd_order();
@@ -335,6 +536,7 @@ int main() {
   test_adm();
   test_puncture_point();
   test_psi4();
+  test_horizon();
   if (failures == 0) std::printf("all unit tests passed\n");
   return failures == 0 ? 0 : 1;
 }

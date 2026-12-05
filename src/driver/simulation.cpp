@@ -131,6 +131,13 @@ Simulation::Simulation(const Params& prm) : prm_(prm) {
     log_->line("psi4 extraction enabled: " + std::to_string(phys_->psi4_names().size() / 2) +
                " radius/mode pairs");
   }
+  // Apparent-horizon finder (iteration 3): the physics decides whether
+  // it is enabled; when it is, horizon.csv is written at every
+  // diagnostic step.
+  if (phys_->horizon_params().enabled) {
+    horizon_ = std::make_unique<HorizonFile>(out_dir_, phys_->horizon_params(), b_.dx);
+    log_->line("horizon finder enabled: method " + phys_->horizon_params().method);
+  }
 
   // Time step from the CFL rule. Run length: `steps` if given (handy for
   // timing runs), otherwise t_end, with dt adjusted to end exactly there.
@@ -219,6 +226,7 @@ bool Simulation::diagnostics(int step, double t) {
   fill_ghosts(u_);  // derivative-based diagnostics need the ghosts of the current state
   if (step == 0 && !tracker_->empty()) tracker_->update(*phys_, b_, u_, 0.0);  // first measurement
   const bool ok = norms_->record(step, t, phys_->norms(b_, u_, t, tracker_->positions()), tracker_->column_values());
+  std::string line = norms_->last_line();
   if (psi4_) {
     // Ghosts of u_ are already filled above, which Psi4 needs for its
     // derivatives and its interpolation. A NaN in Psi4 does not stop
@@ -230,10 +238,25 @@ bool Simulation::diagnostics(int step, double t) {
       worst = std::fmax(worst, std::hypot(pv[q], pv[q + 1]));
     char buf[64];
     std::snprintf(buf, sizeof buf, " psi4_max=%.3e", worst);
-    log_->line(norms_->last_line() + buf);
-  } else {
-    log_->line(norms_->last_line());
+    line += buf;
   }
+  if (horizon_) {
+    // Same ghost fill as Psi4: the finder needs the derivatives at the
+    // owned points. A missing horizon does not stop the run (see
+    // horizon_file.h); only the norms decide that.
+    std::vector<double> hv = phys_->horizon_values(b_, u_, tracker_->positions());
+    const int nh = horizon_->record(step, t, hv, tracker_->positions());
+    char buf[128];
+    if (nh > 0) {
+      const auto& sf = horizon_->last_surfaces()[0];
+      std::snprintf(buf, sizeof buf, " horizon: %d surfaces, first %s R=%.3f M=%.3f +- %.3f", nh,
+                    sf.id.c_str(), sf.R, sf.m_irr, sf.err_M);
+    } else {
+      std::snprintf(buf, sizeof buf, " horizon: none");
+    }
+    line += buf;
+  }
+  log_->line(line);
   t_diag_.stop();
   return ok;
 }

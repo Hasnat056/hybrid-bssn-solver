@@ -37,6 +37,17 @@ inline void combine(NormEntry& total, const NormEntry& part) {
   total.count += part.count;
 }
 
+// Parameters of the apparent-horizon finder (physics/bssn/horizon.h
+// owns the validated copy, HorizonConfig; this is the plain version
+// the driver sees, so physics.h stays free of BSSN types).
+struct HorizonParams {
+  bool enabled = false;
+  double rmax = 3.0;         // sphere search: largest radius tried
+  double chi_max = 0.7;      // chi search: largest chi level tried
+  double chi_width = 0.005;  // chi search: shell width in chi
+  std::string method = "both";  // "sphere", "chi", or "both"
+};
+
 class Physics {
  public:
   virtual ~Physics() = default;
@@ -65,6 +76,17 @@ class Physics {
   // positions of the tracked points (empty if there are none).
   virtual std::vector<NormEntry> norms(const Block& b, const Fields& u, double t,
                                        const std::vector<Point>& tracked) = 0;
+
+  // ---- Apparent-horizon finder (BSSN only). Off by default.
+  // horizon_params() reports whether it is enabled and its search
+  // parameters; horizon_values() returns this rank's partial bin sums
+  // (see physics/bssn/horizon.h), in the order horizon_partial_bins()
+  // produces them. Ghosts of u are filled. The driver sums them over
+  // ranks and rank 0 writes horizon.csv.
+  virtual HorizonParams horizon_params() const { return {}; }
+  virtual std::vector<double> horizon_values(const Block&, const Fields&, const std::vector<Point>&) const {
+    return {};
+  }
 
   // ---- Psi4 extraction (BSSN only). None by default.
   // Names of the Psi4 columns (psi4.csv), in order; empty if disabled.
